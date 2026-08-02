@@ -77,21 +77,28 @@ class FileSyncClientApplicationTests {
                 authorization,
                 initiation.fileUploadId()
         );
+        var deleteResponse = fileServiceClient.delete(
+                authorization,
+                "device-1",
+                "documents/report.txt"
+        );
 
         assertThat(initiation.status()).isEqualTo(FileStatus.INITIATED);
         assertThat(uploadedPart.status()).isEqualTo(FileStatus.UPLOADING);
         assertThat(completion.status()).isEqualTo(FileStatus.COMPLETED);
         assertThat(abortResponse.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(deleteResponse.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
 
-        assertThat(REQUESTS).hasSize(4);
+        assertThat(REQUESTS).hasSize(5);
         assertThat(REQUESTS).extracting(CapturedRequest::method)
-                .containsExactly("POST", "PUT", "POST", "POST");
+                .containsExactly("POST", "PUT", "POST", "POST", "DELETE");
         assertThat(REQUESTS).extracting(CapturedRequest::path)
                 .containsExactly(
                         "/files/uploads",
                         "/files/uploads/00000000-0000-0000-0000-000000000001/parts/1",
                         "/files/uploads/00000000-0000-0000-0000-000000000001/complete",
-                        "/files/uploads/00000000-0000-0000-0000-000000000001/abort"
+                        "/files/uploads/00000000-0000-0000-0000-000000000001/abort",
+                        "/files"
                 );
         assertThat(REQUESTS).allSatisfy(request -> assertThat(
                 request.exchange().getRequestHeaders()
@@ -102,6 +109,8 @@ class FileSyncClientApplicationTests {
         assertThat(REQUESTS.get(1).exchange().getRequestHeaders()
                 .getFirst(HttpHeaders.CONTENT_LENGTH)).isEqualTo("3");
         assertThat(REQUESTS.get(1).body()).isEqualTo(part);
+        assertThat(REQUESTS.get(4).exchange().getRequestURI().getQuery())
+                .isEqualTo("relativePath=documents/report.txt");
         assertThat(new String(REQUESTS.get(2).body(), StandardCharsets.UTF_8))
                 .contains("\"partNumbers\":[1]")
                 .contains("\"expectedChecksum\":\"sha256:abc\"");
@@ -117,7 +126,7 @@ class FileSyncClientApplicationTests {
             HttpServer server = HttpServer.create(
                     new InetSocketAddress("localhost", 0), 0);
             server.createContext(
-                    "/files/uploads",
+                    "/files",
                     FileSyncClientApplicationTests::handle
             );
             server.start();
@@ -138,7 +147,7 @@ class FileSyncClientApplicationTests {
         ));
 
         String path = exchange.getRequestURI().getPath();
-        if (path.endsWith("/abort")) {
+        if (path.endsWith("/abort") || "DELETE".equals(exchange.getRequestMethod())) {
             exchange.sendResponseHeaders(HttpStatus.NO_CONTENT.value(), -1);
             exchange.close();
             return;

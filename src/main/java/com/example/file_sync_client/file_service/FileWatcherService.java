@@ -3,6 +3,8 @@ package com.example.file_sync_client.file_service;
 import com.example.file_sync_client.Dto.FileChangeMessage;
 import com.example.file_sync_client.Dto.FileChangeType;
 import com.example.file_sync_client.manifest.ManifestService;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -24,6 +26,9 @@ import java.util.stream.Stream;
 
 @Component
 public class FileWatcherService implements Runnable, AutoCloseable {
+    private static final Logger LOGGER =
+            LogManager.getLogger(FileWatcherService.class);
+
     private final WatchService watchService;
     private final ManifestService manifestService;
     private final FileSyncWorker worker;
@@ -75,7 +80,7 @@ public class FileWatcherService implements Runnable, AutoCloseable {
         try {
             registerAllDirectories(directory);
         } catch (IOException | UncheckedIOException exception) {
-            System.err.println("Cannot register watcher for: " + directory);
+            LOGGER.error("Cannot register watcher for {}", directory, exception);
         }
     }
 
@@ -86,9 +91,14 @@ public class FileWatcherService implements Runnable, AutoCloseable {
                 processKey(watchService.take());
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
+                LOGGER.info("File watcher was interrupted and will stop");
                 break;
             } catch (ClosedWatchServiceException exception) {
+                LOGGER.debug("Watch service was closed");
                 break;
+            } catch (RuntimeException exception) {
+                LOGGER.error("Unexpected error while processing file events",
+                        exception);
             }
         }
     }
@@ -152,8 +162,9 @@ public class FileWatcherService implements Runnable, AutoCloseable {
         try {
             manifestService.handleFilesystemEvent(type, path)
                     .forEach(worker::enqueue);
-        } catch (IOException | UncheckedIOException exception) {
-            System.err.println("Cannot update manifest for: " + path);
+        } catch (IOException | RuntimeException exception) {
+            LOGGER.error("Cannot update manifest for {} event at {}", type,
+                    path, exception);
         }
     }
 

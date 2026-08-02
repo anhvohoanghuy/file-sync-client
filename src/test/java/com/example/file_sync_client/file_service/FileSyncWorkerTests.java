@@ -1,0 +1,214 @@
+package com.example.file_sync_client.file_service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.example.file_sync_client.config.FileServiceProperties;
+import com.example.file_sync_client.file_service.client.FileServiceClient;
+import com.example.file_sync_client.file_service.dto.CompleteUploadRequest;
+import com.example.file_sync_client.file_service.dto.FileStatus;
+import com.example.file_sync_client.file_service.dto.UploadInitiationResponse;
+import com.example.file_sync_client.file_service.dto.UploadPartResponse;
+import com.example.file_sync_client.file_service.dto.UploadRequest;
+import com.example.file_sync_client.manifest.SyncRootsProperties;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
+import org.mockito.ArgumentCaptor;
+import org.springframework.http.ResponseEntity;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class FileSyncWorkerTests {
+
+    @TempDir
+    private Path tempDirectory;
+
+    @Test
+    void splitsFileIntoPartsNoLargerThanTwentyMebibytes() throws IOException {
+        Path file = tempDirectory.resolve("large-file.bin");
+        try (OutputStream output = Files.newOutputStream(file)) {
+            output.write(new byte[FileSyncWorker.MAX_PART_SIZE_BYTES]);
+            output.write(new byte[]{1, 2, 3});
+        }
+
+        FileSyncWorker worker = new FileSyncWorker(
+                new ArrayBlockingQueue<>(1),
+                mock(FileServiceClient.class),
+                new FileServiceProperties("Bearer test", "test-device"),
+                syncRootsProperties()
+        );
+        List<byte[]> parts = worker.splitFile(file);
+
+        assertThat(parts).isInstanceOf(CopyOnWriteArrayList.class);
+        assertThat(parts).extracting(part -> part.length).containsExactly(
+                FileSyncWorker.MAX_PART_SIZE_BYTES,
+                3
+        );
+    }
+
+    @Test
+    void emptyFileProducesNoParts() throws IOException {
+        Path file = Files.createFile(tempDirectory.resolve("empty.bin"));
+        FileSyncWorker worker = new FileSyncWorker(
+                new ArrayBlockingQueue<>(1),
+                mock(FileServiceClient.class),
+                new FileServiceProperties("Bearer test", "test-device"),
+                syncRootsProperties()
+        );
+        List<byte[]> parts = worker.splitFile(file);
+
+        assertThat(parts).isEmpty();
+    }
+
+    @Test
+    void initiatesUploadsPartsAndCompletesFile() throws IOException {
+        Path file = tempDirectory.resolve("hello.txt");
+        Files.writeString(file, "hello");
+        UUID uploadId = UUID.randomUUID();
+        FileServiceClient client = mock(FileServiceClient.class);
+        when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
+                .thenReturn(new UploadInitiationResponse(
+                        uploadId, "hello.txt", "files", FileStatus.INITIATED,
+                        "hello.txt", null));
+        when(client.uploadPart(eq("Bearer test"), eq(uploadId), anyInt(), any()))
+                .thenAnswer(invocation -> new UploadPartResponse(
+                        uploadId,
+                        invocation.getArgument(2),
+                        "etag",
+                        FileStatus.UPLOADING
+                ));
+        FileSyncWorker worker = new FileSyncWorker(
+                new ArrayBlockingQueue<>(1),
+                client,
+                new FileServiceProperties("Bearer test", "test-device"),
+                syncRootsProperties()
+        );
+
+        try {
+            worker.uploadFile(file);
+        } finally {
+            worker.stopUploadExecutor();
+        }
+
+        ArgumentCaptor<UploadRequest> initiationRequest =
+                ArgumentCaptor.forClass(UploadRequest.class);
+        verify(client).initiate(
+                eq("Bearer test"),
+                eq("test-device"),
+                initiationRequest.capture()
+        );
+        assertThat(initiationRequest.getValue().checksum())
+                .isEqualTo("sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e"
+                        + "1b161e5c1fa7425e73043362938b9824");
+        assertThat(initiationRequest.getValue().path()).isEmpty();
+        assertThat(initiationRequest.getValue().fileName()).isEqualTo("hello.txt");
+        verify(client).uploadPart("Bearer test", uploadId, 1,
+                "hello".getBytes());
+        verify(client).complete(
+                "Bearer test",
+                uploadId,
+                new CompleteUploadRequest(
+                        List.of(1),
+                        initiationRequest.getValue().checksum()
+                )
+        );
+    }
+
+    @Test
+    void retriesPartThreeTimesBeforeAbortingUpload() throws IOException {
+        Path file = tempDirectory.resolve("failed.txt");
+        Files.writeString(file, "cannot upload");
+        UUID uploadId = UUID.randomUUID();
+        FileServiceClient client = mock(FileServiceClient.class);
+        when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
+                .thenReturn(new UploadInitiationResponse(
+                        uploadId, "failed.txt", "files", FileStatus.INITIATED,
+                        "failed.txt", null));
+        when(client.uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any()))
+                .thenThrow(new IllegalStateException("network error"));
+        when(client.abort("Bearer test", uploadId))
+                .thenReturn(ResponseEntity.noContent().build());
+        FileSyncWorker worker = new FileSyncWorker(
+                new ArrayBlockingQueue<>(1),
+                client,
+                new FileServiceProperties("Bearer test", "test-device"),
+                syncRootsProperties()
+        );
+
+        try {
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                            () -> worker.uploadFile(file))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining("Cannot upload file");
+        } finally {
+            worker.stopUploadExecutor();
+        }
+
+        verify(client, times(FileSyncWorker.MAX_UPLOAD_ATTEMPTS))
+                .uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any());
+        verify(client).abort("Bearer test", uploadId);
+        verify(client, never()).complete(any(), any(), any());
+    }
+
+    @Test
+    void deletesRemoteFileUsingRelativePath() throws IOException {
+        Path deletedFile = tempDirectory.resolve("documents/deleted.txt");
+        FileServiceClient client = mock(FileServiceClient.class);
+        when(client.delete("Bearer test", "test-device",
+                "documents/deleted.txt"))
+                .thenReturn(ResponseEntity.noContent().build());
+        FileSyncWorker worker = new FileSyncWorker(
+                new ArrayBlockingQueue<>(1),
+                client,
+                new FileServiceProperties("Bearer test", "test-device"),
+                syncRootsProperties()
+        );
+
+        worker.deleteRemoteFile(deletedFile);
+
+        verify(client).delete(
+                "Bearer test", "test-device", "documents/deleted.txt");
+    }
+
+    @Test
+    void retriesDeleteThreeTimesBeforeReportingFailure() {
+        Path deletedFile = tempDirectory.resolve("documents/failed.txt");
+        FileServiceClient client = mock(FileServiceClient.class);
+        when(client.delete("Bearer test", "test-device",
+                "documents/failed.txt"))
+                .thenThrow(new IllegalStateException("network error"));
+        FileSyncWorker worker = new FileSyncWorker(
+                new ArrayBlockingQueue<>(1),
+                client,
+                new FileServiceProperties("Bearer test", "test-device"),
+                syncRootsProperties()
+        );
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> worker.deleteRemoteFile(deletedFile))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("after 3 attempts");
+
+        verify(client, times(FileSyncWorker.MAX_DELETE_ATTEMPTS)).delete(
+                "Bearer test", "test-device", "documents/failed.txt");
+    }
+
+    private SyncRootsProperties syncRootsProperties() {
+        SyncRootsProperties properties = new SyncRootsProperties();
+        properties.setRoots(List.of(tempDirectory));
+        return properties;
+    }
+}

@@ -6,6 +6,8 @@ import com.example.file_sync_client.file_service.FileWatcherService;
 import com.example.file_sync_client.manifest.SyncRootsProperties;
 import com.example.file_sync_client.manifest.ManifestService;
 import jakarta.annotation.PreDestroy;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
@@ -17,6 +19,8 @@ import java.util.concurrent.Executors;
 
 @Component
 public class SyncApplicationRunner implements ApplicationRunner {
+    private static final Logger LOGGER =
+            LogManager.getLogger(SyncApplicationRunner.class);
 
     private final ManifestService manifestService;
     private final SyncRootsProperties syncRootsProperties;
@@ -45,13 +49,16 @@ public class SyncApplicationRunner implements ApplicationRunner {
             watcher.registerRecursively(root);
         }
 
-        executor.submit(worker);
-        executor.submit(watcher);
+        executor.execute(worker);
+        executor.execute(watcher);
         initialMessages.forEach(worker::enqueue);
+        LOGGER.info("File sync started with {} configured root(s) and {} initial event(s)",
+                syncRootsProperties.getRoots().size(), initialMessages.size());
     }
 
     @PreDestroy
     public void stop() {
+        LOGGER.info("Stopping file sync background tasks");
         executor.shutdownNow();
     }
 }

@@ -1,5 +1,6 @@
 HELP.md
 target/
+logs/
 data/*.db
 data/*.db-*
 .mvn/wrapper/maven-wrapper.jar
