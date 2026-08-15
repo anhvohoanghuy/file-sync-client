@@ -31,7 +31,11 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.ResponseEntity;
 import org.junit.jupiter.api.Test;
@@ -326,6 +330,57 @@ class FileSyncWorkerTests {
         }
 
         verify(client).abort("Bearer test", uploadId);
+    }
+
+    @Test
+    void interruptionRestoresStatusCancelsPartAndAbortsOnce() throws Exception {
+        Path file = tempDirectory.resolve("interrupted.txt");
+        Files.writeString(file, "payload");
+        UUID uploadId = UUID.randomUUID();
+        CountDownLatch partStarted = new CountDownLatch(1);
+        CountDownLatch releasePart = new CountDownLatch(1);
+        FileServiceClient client = mock(FileServiceClient.class);
+        when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
+                .thenReturn(initiation(uploadId, file));
+        when(client.uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any()))
+                .thenAnswer(invocation -> {
+                    partStarted.countDown();
+                    try {
+                        releasePart.await();
+                    } catch (InterruptedException exception) {
+                        Thread.currentThread().interrupt();
+                        throw new RuntimeException(exception);
+                    }
+                    throw new AssertionError("Part should have been cancelled");
+                });
+        FileSyncWorker worker = worker(client, mock(ManifestService.class));
+        Thread uploadCaller = Thread.currentThread();
+        ExecutorService interrupter = Executors.newSingleThreadExecutor();
+
+        try {
+            interrupter.submit(() -> {
+                try {
+                    if (!partStarted.await(2, TimeUnit.SECONDS)) {
+                        throw new AssertionError("Part upload did not start");
+                    }
+                    uploadCaller.interrupt();
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+
+            assertThatThrownBy(() -> worker.uploadFile(file))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining("interrupted");
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            verify(client).abort("Bearer test", uploadId);
+            verify(client, never()).complete(any(), any(), any());
+        } finally {
+            Thread.interrupted();
+            releasePart.countDown();
+            interrupter.shutdownNow();
+            worker.stopUploadExecutor();
+        }
     }
 
     @Test

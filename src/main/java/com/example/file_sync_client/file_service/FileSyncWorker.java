@@ -262,7 +262,7 @@ public class FileSyncWorker implements Runnable {
         for (int index = 0; index < parts.size(); index++) {
             int partNumber = index + 1;
             byte[] data = parts.get(index);
-            uploads.add(uploadExecutor.submit(() -> uploadPartWithRetry(
+            uploads.add(uploadExecutor.submit(() -> uploadPart(
                     fileUploadId, partNumber, data)));
         }
 
@@ -278,42 +278,28 @@ public class FileSyncWorker implements Runnable {
         }
     }
 
-    private int uploadPartWithRetry(
+    private int uploadPart(
             UUID fileUploadId,
             int partNumber,
             byte[] data
     ) {
-        RuntimeException lastFailure = null;
-        for (int attempt = 1; attempt <= MAX_UPLOAD_ATTEMPTS; attempt++) {
-            try {
-                UploadPartResponse response = fileServiceClient.uploadPart(
-                        authenticationService.authorizationHeader(),
+        UploadPartResponse response = remoteCallExecutor.execute(
+                OperationSafety.IDEMPOTENT,
+                authorization -> fileServiceClient.uploadPart(
+                        authorization,
                         fileUploadId,
                         partNumber,
                         data
-                );
-                if (response.partNumber() != partNumber) {
-                    throw new IllegalStateException(
-                            "Uploaded part " + partNumber
-                                    + " but server returned "
-                                    + response.partNumber()
-                    );
-                }
-                return partNumber;
-            } catch (RuntimeException exception) {
-                lastFailure = exception;
-                LOGGER.warn(
-                        "Cannot upload part {} for upload {} (attempt {}/{})",
-                        partNumber, fileUploadId, attempt, MAX_UPLOAD_ATTEMPTS,
-                        exception);
-            }
-        }
-
-        throw new IllegalStateException(
-                "Cannot upload part " + partNumber + " after "
-                        + MAX_UPLOAD_ATTEMPTS + " attempts",
-                lastFailure
+                )
         );
+        if (response.partNumber() != partNumber) {
+            throw new IllegalStateException(
+                    "Uploaded part " + partNumber
+                            + " but server returned "
+                            + response.partNumber()
+            );
+        }
+        return partNumber;
     }
 
     private String checksum(List<byte[]> parts) {
@@ -335,9 +321,10 @@ public class FileSyncWorker implements Runnable {
             return;
         }
         try {
-            fileServiceClient.abort(
-                    authenticationService.authorizationHeader(),
-                    fileUploadId
+            remoteCallExecutor.execute(
+                    OperationSafety.BEST_EFFORT_CLEANUP,
+                    authorization -> fileServiceClient.abort(
+                            authorization, fileUploadId)
             );
         } catch (RuntimeException abortFailure) {
             LOGGER.warn("Cannot abort upload {}", fileUploadId, abortFailure);
