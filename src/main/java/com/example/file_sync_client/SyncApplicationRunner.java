@@ -26,7 +26,12 @@ import java.util.concurrent.TimeUnit;
 public class SyncApplicationRunner implements ApplicationRunner {
     private static final Logger LOGGER =
             LogManager.getLogger(SyncApplicationRunner.class);
-    static final Duration SHUTDOWN_TIMEOUT = Duration.ofSeconds(10);
+    static final Duration TRANSPORT_CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    static final Duration TRANSPORT_READ_TIMEOUT = Duration.ofSeconds(60);
+    static final Duration CLEANUP_GRACE = Duration.ofSeconds(2);
+    static final Duration SHUTDOWN_TIMEOUT = TRANSPORT_CONNECT_TIMEOUT
+            .plus(TRANSPORT_READ_TIMEOUT)
+            .plus(CLEANUP_GRACE);
 
     private final AuthenticationService authenticationService;
     private final ManifestService manifestService;

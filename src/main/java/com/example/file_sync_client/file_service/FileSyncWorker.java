@@ -21,7 +21,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -35,8 +34,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Component
 public class FileSyncWorker implements Runnable {
@@ -45,7 +44,6 @@ public class FileSyncWorker implements Runnable {
     public static final int MAX_PART_SIZE_BYTES = 20 * 1024 * 1024;
     public static final int UPLOAD_THREAD_COUNT = 4;
     public static final int MAX_UPLOAD_ATTEMPTS = 3;
-    static final long PART_SETTLEMENT_TIMEOUT_MILLIS = 2_000;
 
     private final BlockingQueue<FileChangeMessage> messageQueue;
 
@@ -55,8 +53,7 @@ public class FileSyncWorker implements Runnable {
     private final FileServiceProperties fileServiceProperties;
     private final ManifestService manifestService;
     private final RootConfinedSnapshotService snapshotService;
-    private final ExecutorService uploadExecutor =
-            Executors.newFixedThreadPool(UPLOAD_THREAD_COUNT);
+    private final ExecutorService uploadExecutor;
     private final AtomicBoolean accepting = new AtomicBoolean(true);
 
     @Autowired
@@ -70,13 +67,10 @@ public class FileSyncWorker implements Runnable {
             ManifestService manifestService,
             RootConfinedSnapshotService snapshotService
     ) {
-        this.messageQueue = messageQueue;
-        this.fileServiceClient = fileServiceClient;
-        this.authenticationService = authenticationService;
-        this.remoteCallExecutor = remoteCallExecutor;
-        this.fileServiceProperties = fileServiceProperties;
-        this.manifestService = manifestService;
-        this.snapshotService = snapshotService;
+        this(messageQueue, fileServiceClient, authenticationService,
+                remoteCallExecutor, fileServiceProperties, syncRootsProperties,
+                manifestService, snapshotService,
+                Executors.newFixedThreadPool(UPLOAD_THREAD_COUNT));
     }
 
     public FileSyncWorker(
@@ -91,6 +85,27 @@ public class FileSyncWorker implements Runnable {
         this(messageQueue, fileServiceClient, authenticationService,
                 remoteCallExecutor, fileServiceProperties, syncRootsProperties,
                 manifestService, new RootConfinedSnapshotService(syncRootsProperties));
+    }
+
+    FileSyncWorker(
+            BlockingQueue<FileChangeMessage> messageQueue,
+            FileServiceClient fileServiceClient,
+            AuthenticationService authenticationService,
+            RemoteCallExecutor remoteCallExecutor,
+            FileServiceProperties fileServiceProperties,
+            SyncRootsProperties syncRootsProperties,
+            ManifestService manifestService,
+            RootConfinedSnapshotService snapshotService,
+            ExecutorService uploadExecutor
+    ) {
+        this.messageQueue = Objects.requireNonNull(messageQueue);
+        this.fileServiceClient = Objects.requireNonNull(fileServiceClient);
+        this.authenticationService = Objects.requireNonNull(authenticationService);
+        this.remoteCallExecutor = Objects.requireNonNull(remoteCallExecutor);
+        this.fileServiceProperties = Objects.requireNonNull(fileServiceProperties);
+        this.manifestService = Objects.requireNonNull(manifestService);
+        this.snapshotService = Objects.requireNonNull(snapshotService);
+        this.uploadExecutor = Objects.requireNonNull(uploadExecutor);
     }
 
     public boolean enqueue(FileChangeMessage message) {
@@ -287,31 +302,38 @@ public class FileSyncWorker implements Runnable {
             UUID fileUploadId,
             List<byte[]> parts
     ) throws InterruptedException, ExecutionException {
-        List<Future<Integer>> uploads = new ArrayList<>(parts.size());
-        AtomicBoolean cancelled = new AtomicBoolean();
-        CountDownLatch settled = new CountDownLatch(parts.size());
+        List<PartSubmission> uploads = new ArrayList<>(parts.size());
+        PartSettlement settlement = new PartSettlement(parts.size());
         for (int index = 0; index < parts.size(); index++) {
             int partNumber = index + 1;
             byte[] data = parts.get(index);
-            uploads.add(uploadExecutor.submit(() -> {
-                try {
-                    return uploadPart(fileUploadId, partNumber, data, cancelled);
-                } finally {
-                    settled.countDown();
+            PartSubmission submission = new PartSubmission(settlement);
+            uploads.add(submission);
+            Future<Integer> future = uploadExecutor.submit(() -> {
+                if (!submission.start()) {
+                    throw new InterruptedException(
+                            "Upload part was cancelled before start");
                 }
-            }));
+                try {
+                    return uploadPart(
+                            fileUploadId, partNumber, data, settlement);
+                } finally {
+                    submission.settleStarted();
+                }
+            });
+            submission.attach(future);
         }
 
         try {
             List<Integer> uploadedPartNumbers = new ArrayList<>(parts.size());
-            for (Future<Integer> upload : uploads) {
-                uploadedPartNumbers.add(upload.get());
+            for (PartSubmission upload : uploads) {
+                uploadedPartNumbers.add(upload.future().get());
             }
             return uploadedPartNumbers;
         } catch (InterruptedException | ExecutionException exception) {
-            cancelled.set(true);
-            cancel(uploads);
-            awaitSettlement(settled);
+            settlement.cancelNewAttempts();
+            uploads.forEach(PartSubmission::cancel);
+            settlement.awaitAllUninterruptibly();
             throw exception;
         }
     }
@@ -320,21 +342,22 @@ public class FileSyncWorker implements Runnable {
             UUID fileUploadId,
             int partNumber,
             byte[] data,
-            AtomicBoolean cancelled
+            PartSettlement settlement
     ) {
         UploadPartResponse response = remoteCallExecutor.execute(
                 OperationSafety.IDEMPOTENT,
                 authorization -> {
-                    if (cancelled.get()) {
-                        throw new InterruptedException(
-                                "Upload part was cancelled");
+                    settlement.beginRemoteAttempt();
+                    try {
+                        return fileServiceClient.uploadPart(
+                                authorization,
+                                fileUploadId,
+                                partNumber,
+                                data
+                        );
+                    } finally {
+                        settlement.endRemoteAttempt();
                     }
-                    return fileServiceClient.uploadPart(
-                            authorization,
-                            fileUploadId,
-                            partNumber,
-                            data
-                    );
                 }
         );
         if (response.partNumber() != partNumber) {
@@ -345,35 +368,6 @@ public class FileSyncWorker implements Runnable {
             );
         }
         return partNumber;
-    }
-
-    private void cancel(List<Future<Integer>> uploads) {
-        uploads.forEach(upload -> upload.cancel(true));
-    }
-
-    private void awaitSettlement(CountDownLatch settled) {
-        long deadline = System.nanoTime()
-                + TimeUnit.MILLISECONDS.toNanos(PART_SETTLEMENT_TIMEOUT_MILLIS);
-        boolean interrupted = false;
-        try {
-            while (settled.getCount() > 0) {
-                long remaining = deadline - System.nanoTime();
-                if (remaining <= 0) {
-                    return;
-                }
-                try {
-                    if (settled.await(remaining, TimeUnit.NANOSECONDS)) {
-                        return;
-                    }
-                } catch (InterruptedException exception) {
-                    interrupted = true;
-                }
-            }
-        } finally {
-            if (interrupted) {
-                Thread.currentThread().interrupt();
-            }
-        }
     }
 
     private void abortQuietly(UUID fileUploadId) {
@@ -423,6 +417,109 @@ public class FileSyncWorker implements Runnable {
     @PreDestroy
     public void stopUploadExecutor() {
         uploadExecutor.shutdownNow();
+    }
+
+    private enum SubmissionState {
+        QUEUED,
+        STARTED,
+        SETTLED
+    }
+
+    private static final class PartSubmission {
+        private final AtomicReference<SubmissionState> state =
+                new AtomicReference<>(SubmissionState.QUEUED);
+        private final PartSettlement settlement;
+        private volatile Future<Integer> future;
+
+        private PartSubmission(PartSettlement settlement) {
+            this.settlement = settlement;
+        }
+
+        private void attach(Future<Integer> future) {
+            this.future = future;
+        }
+
+        private Future<Integer> future() {
+            return future;
+        }
+
+        private boolean start() {
+            return state.compareAndSet(
+                    SubmissionState.QUEUED, SubmissionState.STARTED);
+        }
+
+        private void cancel() {
+            if (state.compareAndSet(
+                    SubmissionState.QUEUED, SubmissionState.SETTLED)) {
+                settlement.wrapperSettled();
+            }
+            Future<Integer> attached = future;
+            if (attached != null) {
+                attached.cancel(true);
+            }
+        }
+
+        private void settleStarted() {
+            if (state.compareAndSet(
+                    SubmissionState.STARTED, SubmissionState.SETTLED)) {
+                settlement.wrapperSettled();
+            }
+        }
+    }
+
+    private static final class PartSettlement {
+        private final CountDownLatch wrappers;
+        private boolean cancelled;
+        private int activeRemoteAttempts;
+
+        private PartSettlement(int submissions) {
+            wrappers = new CountDownLatch(submissions);
+        }
+
+        private synchronized void cancelNewAttempts() {
+            cancelled = true;
+            notifyAll();
+        }
+
+        private synchronized void beginRemoteAttempt()
+                throws InterruptedException {
+            if (cancelled) {
+                throw new InterruptedException("Upload part was cancelled");
+            }
+            activeRemoteAttempts++;
+        }
+
+        private synchronized void endRemoteAttempt() {
+            activeRemoteAttempts--;
+            notifyAll();
+        }
+
+        private void wrapperSettled() {
+            wrappers.countDown();
+        }
+
+        private void awaitAllUninterruptibly() {
+            boolean interrupted = false;
+            while (wrappers.getCount() > 0) {
+                try {
+                    wrappers.await();
+                } catch (InterruptedException exception) {
+                    interrupted = true;
+                }
+            }
+            synchronized (this) {
+                while (activeRemoteAttempts > 0) {
+                    try {
+                        wait();
+                    } catch (InterruptedException exception) {
+                        interrupted = true;
+                    }
+                }
+            }
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
 }
