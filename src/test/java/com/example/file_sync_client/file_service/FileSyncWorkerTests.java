@@ -429,9 +429,8 @@ class FileSyncWorkerTests {
                 });
         when(client.abort("Bearer test", uploadId))
                 .thenReturn(ResponseEntity.noContent().build());
-        java.util.concurrent.ThreadPoolExecutor singleUploadThread =
-                (java.util.concurrent.ThreadPoolExecutor)
-                        Executors.newFixedThreadPool(1);
+        PauseAfterFirstExecutor singleUploadThread =
+                new PauseAfterFirstExecutor();
         FileSyncWorker worker = worker(
                 client, mock(ManifestService.class), singleUploadThread);
         ExecutorService caller = Executors.newSingleThreadExecutor();
@@ -450,12 +449,15 @@ class FileSyncWorkerTests {
             }
             assertThat(singleUploadThread.getQueue()).hasSize(1);
             releaseFailure.countDown();
+            assertThat(singleUploadThread.firstTaskFinished.await(
+                    2, TimeUnit.SECONDS)).isTrue();
             result.get(1, TimeUnit.SECONDS);
             verify(client, never()).uploadPart(
                     eq("Bearer test"), eq(uploadId), eq(2), any());
             verify(client, times(1)).abort("Bearer test", uploadId);
         } finally {
             releaseFailure.countDown();
+            singleUploadThread.allowNextTask.countDown();
             caller.shutdownNow();
             worker.stopUploadExecutor();
         }
@@ -1076,6 +1078,40 @@ class FileSyncWorkerTests {
         public boolean awaitTermination(long timeout, TimeUnit unit)
                 throws InterruptedException {
             return delegate.awaitTermination(timeout, unit);
+        }
+    }
+
+    private static final class PauseAfterFirstExecutor
+            extends java.util.concurrent.ThreadPoolExecutor {
+        private final AtomicBoolean first = new AtomicBoolean(true);
+        private final CountDownLatch firstTaskFinished = new CountDownLatch(1);
+        private final CountDownLatch allowNextTask = new CountDownLatch(1);
+
+        private PauseAfterFirstExecutor() {
+            super(1, 1, 0L, TimeUnit.MILLISECONDS,
+                    new java.util.concurrent.LinkedBlockingQueue<>());
+        }
+
+        @Override
+        protected void afterExecute(Runnable task, Throwable failure) {
+            try {
+                if (first.compareAndSet(true, false)) {
+                    firstTaskFinished.countDown();
+                    boolean interrupted = false;
+                    while (allowNextTask.getCount() > 0) {
+                        try {
+                            allowNextTask.await();
+                        } catch (InterruptedException exception) {
+                            interrupted = true;
+                        }
+                    }
+                    if (interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            } finally {
+                super.afterExecute(task, failure);
+            }
         }
     }
 
