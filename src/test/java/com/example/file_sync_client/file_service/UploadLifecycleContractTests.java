@@ -11,6 +11,7 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.lang.reflect.Method;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -103,6 +104,22 @@ class UploadLifecycleContractTests {
         assertThat(List.of(FileServiceClient.class.getMethods()))
                 .noneMatch(method -> method.isAnnotationPresent(
                         DeleteMapping.class));
+    }
+
+    @Test
+    void clientExposesOnlyApprovedHeadlessAgentOperations() {
+        assertThat(FileServiceClient.class.getDeclaredMethods())
+                .extracting(Method::getName)
+                .containsExactlyInAnyOrder(
+                        "login",
+                        "refresh",
+                        "logout",
+                        "currentUser",
+                        "initiate",
+                        "uploadPart",
+                        "complete",
+                        "abort"
+                );
     }
 
     @AfterAll
