@@ -48,7 +48,6 @@ public class FileSyncWorker implements Runnable {
     public static final int MAX_PART_SIZE_BYTES = 20 * 1024 * 1024;
     public static final int UPLOAD_THREAD_COUNT = 4;
     public static final int MAX_UPLOAD_ATTEMPTS = 3;
-    public static final int MAX_DELETE_ATTEMPTS = 3;
 
     private final BlockingQueue<FileChangeMessage> messageQueue;
 
@@ -118,11 +117,13 @@ public class FileSyncWorker implements Runnable {
         }
     }
 
-    private void process(FileChangeMessage message) {
+    void process(FileChangeMessage message) {
         try {
             switch (message.type()) {
                 case CREATE, MODIFY -> uploadFile(message.path());
-                case DELETE -> deleteRemoteFile(message.path());
+                case DELETE -> LOGGER.debug(
+                        "Remote deletion is unsupported; retaining pending state for {}",
+                        message.path());
                 case RESCAN_DIRECTORY -> rescanDirectory(message.path());
             }
         } catch (IOException | RuntimeException exception) {
@@ -340,37 +341,6 @@ public class FileSyncWorker implements Runnable {
             }
         }
         return parts;
-    }
-
-    public void deleteRemoteFile(Path path) throws IOException {
-        String relativePath = relativePath(path);
-        RuntimeException lastFailure = null;
-
-        for (int attempt = 1; attempt <= MAX_DELETE_ATTEMPTS; attempt++) {
-            if (Thread.currentThread().isInterrupted()) {
-                throw new IOException("Delete was interrupted: " + path);
-            }
-
-            try {
-                fileServiceClient.delete(
-                        authenticationService.authorizationHeader(),
-                        fileServiceProperties.deviceId(),
-                        relativePath
-                );
-                return;
-            } catch (RuntimeException exception) {
-                lastFailure = exception;
-                LOGGER.warn(
-                        "Cannot delete remote file {} (attempt {}/{})",
-                        relativePath, attempt, MAX_DELETE_ATTEMPTS, exception);
-            }
-        }
-
-        throw new IOException(
-                "Cannot delete remote file " + relativePath + " after "
-                        + MAX_DELETE_ATTEMPTS + " attempts",
-                lastFailure
-        );
     }
 
     private String relativePath(Path path) throws IOException {
