@@ -21,22 +21,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.ByteBuffer;
-import java.nio.channels.SeekableByteChannel;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.BasicFileAttributes;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -55,7 +45,6 @@ public class FileSyncWorker implements Runnable {
     public static final int MAX_PART_SIZE_BYTES = 20 * 1024 * 1024;
     public static final int UPLOAD_THREAD_COUNT = 4;
     public static final int MAX_UPLOAD_ATTEMPTS = 3;
-    static final int MAX_SNAPSHOT_ATTEMPTS = 3;
     static final long PART_SETTLEMENT_TIMEOUT_MILLIS = 2_000;
 
     private final BlockingQueue<FileChangeMessage> messageQueue;
@@ -64,9 +53,8 @@ public class FileSyncWorker implements Runnable {
     private final AuthenticationService authenticationService;
     private final RemoteCallExecutor remoteCallExecutor;
     private final FileServiceProperties fileServiceProperties;
-    private final SyncRootsProperties syncRootsProperties;
     private final ManifestService manifestService;
-    private final SnapshotObserver snapshotObserver;
+    private final RootConfinedSnapshotService snapshotService;
     private final ExecutorService uploadExecutor =
             Executors.newFixedThreadPool(UPLOAD_THREAD_COUNT);
     private final AtomicBoolean accepting = new AtomicBoolean(true);
@@ -79,31 +67,30 @@ public class FileSyncWorker implements Runnable {
             RemoteCallExecutor remoteCallExecutor,
             FileServiceProperties fileServiceProperties,
             SyncRootsProperties syncRootsProperties,
-            ManifestService manifestService
-    ) {
-        this(messageQueue, fileServiceClient, authenticationService,
-                remoteCallExecutor, fileServiceProperties, syncRootsProperties,
-                manifestService, path -> { });
-    }
-
-    FileSyncWorker(
-            BlockingQueue<FileChangeMessage> messageQueue,
-            FileServiceClient fileServiceClient,
-            AuthenticationService authenticationService,
-            RemoteCallExecutor remoteCallExecutor,
-            FileServiceProperties fileServiceProperties,
-            SyncRootsProperties syncRootsProperties,
             ManifestService manifestService,
-            SnapshotObserver snapshotObserver
+            RootConfinedSnapshotService snapshotService
     ) {
         this.messageQueue = messageQueue;
         this.fileServiceClient = fileServiceClient;
         this.authenticationService = authenticationService;
         this.remoteCallExecutor = remoteCallExecutor;
         this.fileServiceProperties = fileServiceProperties;
-        this.syncRootsProperties = syncRootsProperties;
         this.manifestService = manifestService;
-        this.snapshotObserver = snapshotObserver;
+        this.snapshotService = snapshotService;
+    }
+
+    public FileSyncWorker(
+            BlockingQueue<FileChangeMessage> messageQueue,
+            FileServiceClient fileServiceClient,
+            AuthenticationService authenticationService,
+            RemoteCallExecutor remoteCallExecutor,
+            FileServiceProperties fileServiceProperties,
+            SyncRootsProperties syncRootsProperties,
+            ManifestService manifestService
+    ) {
+        this(messageQueue, fileServiceClient, authenticationService,
+                remoteCallExecutor, fileServiceProperties, syncRootsProperties,
+                manifestService, new RootConfinedSnapshotService(syncRootsProperties));
     }
 
     public boolean enqueue(FileChangeMessage message) {
@@ -159,7 +146,8 @@ public class FileSyncWorker implements Runnable {
     }
 
     public void uploadFile(Path path) throws IOException {
-        FileSnapshot snapshot = captureStableSnapshot(path);
+        RootConfinedSnapshotService.ImmutableUploadSnapshot snapshot =
+                snapshotService.capture(path);
         if (snapshot.size() == 0) {
             requireManifestService().markUnsupported(
                     path, "Zero-byte files are not supported by the service");
@@ -260,23 +248,14 @@ public class FileSyncWorker implements Runnable {
 
     private UploadInitiationResponse initiateFileUpload(
             Path path,
-            FileSnapshot snapshot
+            RootConfinedSnapshotService.ImmutableUploadSnapshot snapshot
     )
             throws IOException {
-        String contentType = Files.probeContentType(path);
-        if (contentType == null) {
-            contentType = "application/octet-stream";
-        }
-
-        String relativePath = relativePath(path);
-        int lastSlash = relativePath.lastIndexOf('/');
-        String relativeDirectory = lastSlash < 0
-                ? "" : relativePath.substring(0, lastSlash);
         UploadRequest request = new UploadRequest(
-                relativeDirectory,
-                path.getFileName().toString(),
+                snapshot.relativeDirectory(),
+                snapshot.fileName(),
                 snapshot.size(),
-                contentType,
+                snapshot.contentType(),
                 snapshot.checksum()
         );
 
@@ -368,16 +347,6 @@ public class FileSyncWorker implements Runnable {
         return partNumber;
     }
 
-    private String checksum(List<byte[]> parts) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            parts.forEach(digest::update);
-            return "sha256:" + HexFormat.of().formatHex(digest.digest());
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 is not available", exception);
-        }
-    }
-
     private void cancel(List<Future<Integer>> uploads) {
         uploads.forEach(upload -> upload.cancel(true));
     }
@@ -444,101 +413,7 @@ public class FileSyncWorker implements Runnable {
     }
 
     public CopyOnWriteArrayList<byte[]> splitFile(Path path) throws IOException {
-        return new CopyOnWriteArrayList<>(captureStableSnapshot(path).parts());
-    }
-
-    private FileSnapshot captureStableSnapshot(Path path) throws IOException {
-        Objects.requireNonNull(path, "path must not be null");
-        IOException lastFailure = null;
-        for (int attempt = 1; attempt <= MAX_SNAPSHOT_ATTEMPTS; attempt++) {
-            try {
-                return captureSnapshotAttempt(path);
-            } catch (UnstableSnapshotException exception) {
-                lastFailure = exception;
-            }
-        }
-        throw new IOException("Cannot capture stable snapshot: " + path,
-                lastFailure);
-    }
-
-    private FileSnapshot captureSnapshotAttempt(Path path) throws IOException {
-        Path normalizedPath = path.toAbsolutePath().normalize();
-        Path configuredRoot = deepestConfiguredRoot(normalizedPath);
-        Path realRoot = configuredRoot.toRealPath();
-        Path parent = normalizedPath.getParent();
-        if (parent == null || Files.isSymbolicLink(normalizedPath)) {
-            throw new IOException("Cannot capture safe snapshot: " + path);
-        }
-        Path realParent = parent.toRealPath();
-        if (!realParent.startsWith(realRoot)) {
-            throw new IOException("Cannot capture safe snapshot: " + path);
-        }
-
-        BasicFileAttributes before = readNoFollowAttributes(normalizedPath);
-        if (!before.isRegularFile()) {
-            throw new IOException("Cannot capture safe snapshot: " + path);
-        }
-        List<byte[]> parts = new ArrayList<>();
-        long byteCount = 0;
-        try (SeekableByteChannel channel = Files.newByteChannel(
-                normalizedPath,
-                StandardOpenOption.READ,
-                LinkOption.NOFOLLOW_LINKS)) {
-            ByteBuffer buffer = ByteBuffer.allocate(MAX_PART_SIZE_BYTES);
-            while (channel.read(buffer) >= 0) {
-                if (buffer.position() == 0) {
-                    continue;
-                }
-                buffer.flip();
-                byte[] part = new byte[buffer.remaining()];
-                buffer.get(part);
-                parts.add(part);
-                byteCount += part.length;
-                buffer.clear();
-            }
-        }
-        snapshotObserver.afterCapture(normalizedPath);
-        BasicFileAttributes after = readNoFollowAttributes(normalizedPath);
-        if (!Objects.equals(before.fileKey(), after.fileKey())
-                || before.size() != after.size()
-                || !before.lastModifiedTime().equals(after.lastModifiedTime())
-                || byteCount != before.size()) {
-            throw new UnstableSnapshotException(path);
-        }
-        return new FileSnapshot(List.copyOf(parts), byteCount, checksum(parts));
-    }
-
-    private BasicFileAttributes readNoFollowAttributes(Path path)
-            throws IOException {
-        return Files.readAttributes(path, BasicFileAttributes.class,
-                LinkOption.NOFOLLOW_LINKS);
-    }
-
-    private Path deepestConfiguredRoot(Path normalizedPath) throws IOException {
-        return syncRootsProperties.getRoots().stream()
-                .map(root -> root.toAbsolutePath().normalize())
-                .filter(normalizedPath::startsWith)
-                .max((left, right) -> Integer.compare(
-                        left.getNameCount(), right.getNameCount()))
-                .orElseThrow(() -> new IOException(
-                        "Path is outside the configured sync roots: "
-                                + normalizedPath));
-    }
-
-    private String relativePath(Path path) throws IOException {
-        Path normalizedPath = path.toAbsolutePath().normalize();
-        Optional<Path> root = syncRootsProperties.getRoots().stream()
-                .map(configuredRoot -> configuredRoot.toAbsolutePath().normalize())
-                .filter(normalizedPath::startsWith)
-                .max((left, right) -> Integer.compare(
-                        left.getNameCount(), right.getNameCount()));
-
-        if (root.isEmpty()) {
-            throw new IOException(
-                    "Path is outside the configured sync roots: " + path);
-        }
-        return root.get().relativize(normalizedPath)
-                .toString().replace('\\', '/');
+        return new CopyOnWriteArrayList<>(snapshotService.capture(path).parts());
     }
 
     /** Add any remote reconciliation work here. */
@@ -550,17 +425,4 @@ public class FileSyncWorker implements Runnable {
         uploadExecutor.shutdownNow();
     }
 
-    @FunctionalInterface
-    interface SnapshotObserver {
-        void afterCapture(Path path) throws IOException;
-    }
-
-    private record FileSnapshot(List<byte[]> parts, long size, String checksum) {
-    }
-
-    private static final class UnstableSnapshotException extends IOException {
-        private UnstableSnapshotException(Path path) {
-            super("File changed while capturing snapshot: " + path);
-        }
-    }
 }

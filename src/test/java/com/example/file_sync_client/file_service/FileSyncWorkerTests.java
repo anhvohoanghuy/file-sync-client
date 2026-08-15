@@ -286,10 +286,14 @@ class FileSyncWorkerTests {
         FileSyncWorker worker = worker(
                 client,
                 mock(ManifestService.class),
-                captured -> {
-                    if (mutate.get()) {
-                        Files.writeString(captured,
-                                "changed payload " + UUID.randomUUID());
+                new RootConfinedSnapshotService.CaptureHooks() {
+                    @Override
+                    public void afterFirstRead(Path captured, Path pin)
+                            throws IOException {
+                        if (mutate.get()) {
+                            Files.writeString(pin,
+                                    "changed payload " + UUID.randomUUID());
+                        }
                     }
                 });
 
@@ -337,7 +341,7 @@ class FileSyncWorkerTests {
         ArgumentCaptor<UploadRequest> request = ArgumentCaptor.forClass(UploadRequest.class);
         verify(client).initiate(eq("Bearer test"), eq("test-device"), request.capture());
         assertThat(request.getValue().fileName()).isEqualTo("logical.txt");
-        assertThat(request.getValue().relativePath()).isEqualTo("nested");
+        assertThat(request.getValue().path()).isEqualTo("nested");
         verify(client).uploadPart("Bearer test", uploadId, 1, accepted);
     }
 
@@ -730,14 +734,18 @@ class FileSyncWorkerTests {
             AuthenticationService authenticationService,
             ManifestService manifestService
     ) {
-        return worker(client, authenticationService, manifestService,
-                captured -> { });
+        return new FileSyncWorker(
+                new ArrayBlockingQueue<>(1), client, authenticationService,
+                new RemoteCallExecutor(authenticationService),
+                new FileServiceProperties("user", "password", "test-device"),
+                syncRootsProperties(), manifestService,
+                new RootConfinedSnapshotService(syncRootsProperties()));
     }
 
     private FileSyncWorker worker(
             FileServiceClient client,
             ManifestService manifestService,
-            FileSyncWorker.SnapshotObserver snapshotObserver
+            RootConfinedSnapshotService.CaptureHooks snapshotObserver
     ) {
         return worker(client, authenticationService(), manifestService,
                 snapshotObserver);
@@ -747,7 +755,7 @@ class FileSyncWorkerTests {
             FileServiceClient client,
             AuthenticationService authenticationService,
             ManifestService manifestService,
-            FileSyncWorker.SnapshotObserver snapshotObserver
+            RootConfinedSnapshotService.CaptureHooks snapshotObserver
     ) {
         return new FileSyncWorker(
                 new ArrayBlockingQueue<>(1),
@@ -757,7 +765,7 @@ class FileSyncWorkerTests {
                 new FileServiceProperties("user", "password", "test-device"),
                 syncRootsProperties(),
                 manifestService,
-                snapshotObserver
+                new RootConfinedSnapshotService(syncRootsProperties(), snapshotObserver)
         );
     }
 
