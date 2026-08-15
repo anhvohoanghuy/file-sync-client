@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 1
 current_phase_name: Service-Compatible Sync Client
 status: verifying
-stopped_at: Completed 01-06-PLAN.md; awaiting fresh phase verification
-last_updated: "2026-08-15T06:33:54.403Z"
+stopped_at: Completed 01-07-PLAN.md; awaiting fresh phase verification
+last_updated: "2026-08-15T07:03:00.000Z"
 last_activity: 2026-08-15
 last_activity_desc: Executed Plan 01-06 gap closure; awaiting fresh phase verification.
 progress:
   total_phases: 1
   completed_phases: 0
-  total_plans: 6
-  completed_plans: 6
+  total_plans: 7
+  completed_plans: 7
 ---
 
 # Project State
@@ -28,9 +28,9 @@ See: .planning/PROJECT.md (updated 2026-08-15)
 ## Current Position
 
 Phase: 1 of 1 (Service-Compatible Sync Client)
-Plan: 6 of 6 in current phase
+Plan: 7 of 7 in current phase
 Status: Execution complete - awaiting fresh phase verification
-Last activity: 2026-08-15 - Executed Plan 01-06 gap closure; awaiting fresh phase verification.
+Last activity: 2026-08-15 - Executed Plan 01-07 final concurrency gap closure; awaiting fresh phase verification.
 
 Progress: [██████████] 100%
 
@@ -57,6 +57,7 @@ Progress: [██████████] 100%
 | Phase 01 P04 | 11min | 2 tasks | 7 files |
 | Phase 01 P05 | 7min | 3 tasks | 8 files |
 | Phase 01 P06 | 12min | 3 tasks | 13 files |
+| Phase 01 P07 | 16min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -87,6 +88,8 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 01]: Persist COMPLETING/UNKNOWN before complete and never abort a confirmed completion.
 - [Phase 01]: Capture upload bytes, size, and checksum from one stable no-follow handle under the deepest real root.
 - [Phase 01]: Allow plaintext service origins only for exact loopback hosts under the dev profile.
+- [Phase 01]: Pin source identity with a private hard link and require native same-file proof before accepting two identical byte reads.
+- [Phase 01]: Wait for every queued, started, and active remote part attempt before abort; restore interruption only after the barrier.
 
 ### Pending Todos
 
@@ -104,6 +107,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-08-15T06:33:54.391Z
-Stopped at: Completed 01-06-PLAN.md; awaiting fresh phase verification
+Last session: 2026-08-15T07:03:00.000Z
+Stopped at: Completed 01-07-PLAN.md; awaiting fresh phase verification
 Resume file: None
