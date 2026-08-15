@@ -47,7 +47,8 @@ class FileSyncWorkerTests {
         FileSyncWorker worker = new FileSyncWorker(
                 new ArrayBlockingQueue<>(1),
                 mock(FileServiceClient.class),
-                new FileServiceProperties("Bearer test", "test-device"),
+                authenticationService(),
+                new FileServiceProperties("user", "password", "test-device"),
                 syncRootsProperties()
         );
         List<byte[]> parts = worker.splitFile(file);
@@ -65,7 +66,8 @@ class FileSyncWorkerTests {
         FileSyncWorker worker = new FileSyncWorker(
                 new ArrayBlockingQueue<>(1),
                 mock(FileServiceClient.class),
-                new FileServiceProperties("Bearer test", "test-device"),
+                authenticationService(),
+                new FileServiceProperties("user", "password", "test-device"),
                 syncRootsProperties()
         );
         List<byte[]> parts = worker.splitFile(file);
@@ -79,6 +81,7 @@ class FileSyncWorkerTests {
         Files.writeString(file, "hello");
         UUID uploadId = UUID.randomUUID();
         FileServiceClient client = mock(FileServiceClient.class);
+        AuthenticationService authenticationService = authenticationService();
         when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
                 .thenReturn(new UploadInitiationResponse(
                         uploadId, "hello.txt", "files", FileStatus.INITIATED,
@@ -93,7 +96,8 @@ class FileSyncWorkerTests {
         FileSyncWorker worker = new FileSyncWorker(
                 new ArrayBlockingQueue<>(1),
                 client,
-                new FileServiceProperties("Bearer test", "test-device"),
+                authenticationService,
+                new FileServiceProperties("user", "password", "test-device"),
                 syncRootsProperties()
         );
 
@@ -125,6 +129,7 @@ class FileSyncWorkerTests {
                         initiationRequest.getValue().checksum()
                 )
         );
+        verify(authenticationService, times(3)).authorizationHeader();
     }
 
     @Test
@@ -133,6 +138,7 @@ class FileSyncWorkerTests {
         Files.writeString(file, "cannot upload");
         UUID uploadId = UUID.randomUUID();
         FileServiceClient client = mock(FileServiceClient.class);
+        AuthenticationService authenticationService = authenticationService();
         when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
                 .thenReturn(new UploadInitiationResponse(
                         uploadId, "failed.txt", "files", FileStatus.INITIATED,
@@ -144,7 +150,8 @@ class FileSyncWorkerTests {
         FileSyncWorker worker = new FileSyncWorker(
                 new ArrayBlockingQueue<>(1),
                 client,
-                new FileServiceProperties("Bearer test", "test-device"),
+                authenticationService,
+                new FileServiceProperties("user", "password", "test-device"),
                 syncRootsProperties()
         );
 
@@ -161,19 +168,24 @@ class FileSyncWorkerTests {
                 .uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any());
         verify(client).abort("Bearer test", uploadId);
         verify(client, never()).complete(any(), any(), any());
+        verify(authenticationService,
+                times(2 + FileSyncWorker.MAX_UPLOAD_ATTEMPTS))
+                .authorizationHeader();
     }
 
     @Test
     void deletesRemoteFileUsingRelativePath() throws IOException {
         Path deletedFile = tempDirectory.resolve("documents/deleted.txt");
         FileServiceClient client = mock(FileServiceClient.class);
+        AuthenticationService authenticationService = authenticationService();
         when(client.delete("Bearer test", "test-device",
                 "documents/deleted.txt"))
                 .thenReturn(ResponseEntity.noContent().build());
         FileSyncWorker worker = new FileSyncWorker(
                 new ArrayBlockingQueue<>(1),
                 client,
-                new FileServiceProperties("Bearer test", "test-device"),
+                authenticationService,
+                new FileServiceProperties("user", "password", "test-device"),
                 syncRootsProperties()
         );
 
@@ -181,19 +193,22 @@ class FileSyncWorkerTests {
 
         verify(client).delete(
                 "Bearer test", "test-device", "documents/deleted.txt");
+        verify(authenticationService).authorizationHeader();
     }
 
     @Test
     void retriesDeleteThreeTimesBeforeReportingFailure() {
         Path deletedFile = tempDirectory.resolve("documents/failed.txt");
         FileServiceClient client = mock(FileServiceClient.class);
+        AuthenticationService authenticationService = authenticationService();
         when(client.delete("Bearer test", "test-device",
                 "documents/failed.txt"))
                 .thenThrow(new IllegalStateException("network error"));
         FileSyncWorker worker = new FileSyncWorker(
                 new ArrayBlockingQueue<>(1),
                 client,
-                new FileServiceProperties("Bearer test", "test-device"),
+                authenticationService,
+                new FileServiceProperties("user", "password", "test-device"),
                 syncRootsProperties()
         );
 
@@ -204,6 +219,14 @@ class FileSyncWorkerTests {
 
         verify(client, times(FileSyncWorker.MAX_DELETE_ATTEMPTS)).delete(
                 "Bearer test", "test-device", "documents/failed.txt");
+        verify(authenticationService, times(FileSyncWorker.MAX_DELETE_ATTEMPTS))
+                .authorizationHeader();
+    }
+
+    private AuthenticationService authenticationService() {
+        AuthenticationService service = mock(AuthenticationService.class);
+        when(service.authorizationHeader()).thenReturn("Bearer test");
+        return service;
     }
 
     private SyncRootsProperties syncRootsProperties() {
