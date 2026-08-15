@@ -9,6 +9,7 @@ import com.example.file_sync_client.manifest.ManifestService;
 import jakarta.annotation.PreDestroy;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
@@ -35,6 +36,7 @@ public class SyncApplicationRunner implements ApplicationRunner {
     private final ExecutorService executor;
     private final Duration shutdownTimeout;
 
+    @Autowired
     public SyncApplicationRunner(
             AuthenticationService authenticationService,
             ManifestService manifestService,

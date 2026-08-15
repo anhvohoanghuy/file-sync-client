@@ -24,6 +24,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @SpringBootTest
 class FileSyncClientApplicationTests {
@@ -34,6 +35,9 @@ class FileSyncClientApplicationTests {
 
     @Autowired
     private FileServiceClient fileServiceClient;
+
+    @MockitoBean
+    private SyncApplicationRunner syncApplicationRunner;
 
     @DynamicPropertySource
     static void fileServiceProperties(DynamicPropertyRegistry registry) {
