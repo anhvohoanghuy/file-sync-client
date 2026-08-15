@@ -4,16 +4,16 @@ milestone: v1.0
 milestone_name: milestone
 current_phase: 1
 current_phase_name: Service-Compatible Sync Client
-status: planning
-stopped_at: Completed 01-05-PLAN.md
-last_updated: "2026-08-15T06:00:15.293Z"
+status: verifying
+stopped_at: Completed 01-06-PLAN.md; awaiting fresh phase verification
+last_updated: "2026-08-15T06:33:54.403Z"
 last_activity: 2026-08-15
-last_activity_desc: Mapped client and service contracts; user approved all appropriate endpoints.
+last_activity_desc: Executed Plan 01-06 gap closure; awaiting fresh phase verification.
 progress:
   total_phases: 1
-  completed_phases: 1
-  total_plans: 5
-  completed_plans: 5
+  completed_phases: 0
+  total_plans: 6
+  completed_plans: 6
 ---
 
 # Project State
@@ -28,9 +28,9 @@ See: .planning/PROJECT.md (updated 2026-08-15)
 ## Current Position
 
 Phase: 1 of 1 (Service-Compatible Sync Client)
-Plan: 5 of 5 in current phase
-Status: Ready to execute
-Last activity: 2026-08-15 - Mapped client and service contracts; user approved all appropriate endpoints.
+Plan: 6 of 6 in current phase
+Status: Execution complete - awaiting fresh phase verification
+Last activity: 2026-08-15 - Executed Plan 01-06 gap closure; awaiting fresh phase verification.
 
 Progress: [██████████] 100%
 
@@ -56,6 +56,7 @@ Progress: [██████████] 100%
 | Phase 01 P03 | 10min | 2 tasks | 9 files |
 | Phase 01 P04 | 11min | 2 tasks | 7 files |
 | Phase 01 P05 | 7min | 3 tasks | 8 files |
+| Phase 01 P06 | 12min | 3 tasks | 13 files |
 
 ## Accumulated Context
 
@@ -83,6 +84,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 01]: Provider upload metadata is stored only on the existing deepest-root manifest row through focused entity transitions.
 - [Phase 01]: Definite terminal failures retain initiation diagnostics, while ambiguous initiate or complete responses remain UNKNOWN.
 - [Phase 01]: Local deletion stays PENDING_DELETE and the Feign surface contains no remote delete operation.
+- [Phase 01]: Persist COMPLETING/UNKNOWN before complete and never abort a confirmed completion.
+- [Phase 01]: Capture upload bytes, size, and checksum from one stable no-follow handle under the deepest real root.
+- [Phase 01]: Allow plaintext service origins only for exact loopback hosts under the dev profile.
 
 ### Pending Todos
 
@@ -100,6 +104,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-08-15T06:00:15.283Z
-Stopped at: Completed 01-05-PLAN.md
+Last session: 2026-08-15T06:33:54.391Z
+Stopped at: Completed 01-06-PLAN.md; awaiting fresh phase verification
 Resume file: None
