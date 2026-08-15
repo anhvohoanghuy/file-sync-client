@@ -59,10 +59,10 @@ class ErrorHandlingContractTests {
             assertThat(failure).isInstanceOf(ServiceApiException.class);
             ServiceApiException serviceFailure = (ServiceApiException) failure;
             assertThat(serviceFailure.httpStatus()).isEqualTo(status);
-            assertThat(serviceFailure.providerCode()).isEqualTo("CODE_" + status);
+            assertThat(serviceFailure.providerCode()).isEqualTo("HTTP_" + status);
             assertThat(serviceFailure.failureKind()).isEqualTo(kind);
             assertThat(serviceFailure.safeProviderMessage())
-                    .isEqualTo("Safe provider detail");
+                    .isEqualTo("Remote service request failed");
             assertThat(serviceFailure.toString())
                     .doesNotContain(PASSWORD, ACCESS_TOKEN, "Authorization");
         });
@@ -96,6 +96,28 @@ class ErrorHandlingContractTests {
                 .contains("[REDACTED]");
     }
 
+    @Test
+    void bareProviderTokensNeverReachExceptionOrLogs() {
+        String bareAccessToken = "bare-access-token-value-91d3";
+        String bareRefreshToken = "bare-refresh-token-value-a84f";
+        String providerUuid = "e7b60b9f-f410-4ad2-8a19-7559c07e28b7";
+
+        for (int status : new int[]{424, 425}) {
+            Throwable failure = catchThrowable(() -> client.currentUser(
+                    "Bearer " + ACCESS_TOKEN + "-" + status));
+
+            assertThat(failure).isInstanceOf(ServiceApiException.class);
+            ServiceApiException serviceFailure = (ServiceApiException) failure;
+            assertThat(serviceFailure.providerCode()).isEqualTo("HTTP_" + status);
+            assertThat(serviceFailure.safeProviderMessage())
+                    .isEqualTo("Remote service request failed");
+            assertThat(serviceFailure.getMessage())
+                    .doesNotContain(bareAccessToken, bareRefreshToken, providerUuid);
+            assertThat(serviceFailure.toString())
+                    .doesNotContain(bareAccessToken, bareRefreshToken, providerUuid);
+        }
+    }
+
     @AfterAll
     static void stopServer() {
         SERVER.stop(0);
@@ -126,6 +148,13 @@ class ErrorHandlingContractTests {
             case 423 -> ("{\"code\":\"LOCKED\",\"message\":\"password="
                     + PASSWORD + " Bearer provider-token\","
                     + "\"timestamp\":\"2026-08-15T00:00:00Z\"}")
+                    .getBytes(StandardCharsets.UTF_8);
+            case 424 -> ("{\"code\":\"bare-access-token-value-91d3\","
+                    + "\"message\":\"ordinary failure\"}")
+                    .getBytes(StandardCharsets.UTF_8);
+            case 425 -> ("{\"code\":\"" +
+                    "e7b60b9f-f410-4ad2-8a19-7559c07e28b7\","
+                    + "\"message\":\"bare-refresh-token-value-a84f\"}")
                     .getBytes(StandardCharsets.UTF_8);
             default -> ("{\"code\":\"CODE_" + status
                     + "\",\"message\":\"Safe provider detail\","
