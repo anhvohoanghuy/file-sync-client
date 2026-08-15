@@ -23,10 +23,11 @@ One vertical phase replaces static-token and partially invented API behavior wit
   4. Local delete events never call an endpoint absent from the service contract.
   5. Contract-focused tests and the existing Maven test suite pass on Java 17.
 
-**Plans**: 7/7 plans executed
+**Plans**: 8/8 plans executed
 
 Plans:
 
+- [x] 01-08-PLAN.md — Settle accepted and unsubmitted multipart work after executor rejection.
 - [x] 01-07-PLAN.md — Close parent-component provenance, immutable-byte, and active multipart cleanup races.
 
 - [x] 01-06-PLAN.md — Close verification and review gaps across upload state, stable snapshots, secure origins, and safe diagnostics.
@@ -41,4 +42,4 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Service-Compatible Sync Client | 7/7 | Verifying |  |
+| 1. Service-Compatible Sync Client | 8/8 | Verifying |  |

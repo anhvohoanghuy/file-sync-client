@@ -74,4 +74,4 @@
 
 ---
 *Requirements defined: 2026-08-15*
-*Last updated: 2026-08-15 after Plan 01-07 concurrency gap closure*
+*Last updated: 2026-08-15 after Plan 01-08 submit-rejection gap closure*
