@@ -35,12 +35,15 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.ResponseEntity;
@@ -520,6 +523,98 @@ class FileSyncWorkerTests {
     }
 
     @Test
+    void submitRejectionWaitsForAcceptedActivePartBeforeAbort()
+            throws Exception {
+        Path file = multipartFile("submit-rejection.bin");
+        UUID uploadId = UUID.randomUUID();
+        CountDownLatch partStarted = new CountDownLatch(1);
+        CountDownLatch releasePart = new CountDownLatch(1);
+        AtomicBoolean abortCalled = new AtomicBoolean();
+        AtomicBoolean interruptRestored = new AtomicBoolean();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        RejectedExecutionException rejection =
+                new RejectedExecutionException("deterministic rejection");
+        FileServiceClient client = mock(FileServiceClient.class);
+        when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
+                .thenReturn(initiation(uploadId, file));
+        when(client.uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any()))
+                .thenAnswer(invocation -> {
+                    partStarted.countDown();
+                    while (releasePart.getCount() > 0) {
+                        try {
+                            releasePart.await(20, TimeUnit.MILLISECONDS);
+                        } catch (InterruptedException ignored) {
+                            // Model transport that outlives Future cancellation.
+                        }
+                    }
+                    return new UploadPartResponse(
+                            uploadId, 1, "etag", FileStatus.UPLOADING);
+                });
+        when(client.abort("Bearer test", uploadId)).thenAnswer(invocation -> {
+            abortCalled.set(true);
+            return ResponseEntity.noContent().build();
+        });
+        RejectAfterFirstExecutor rejectingExecutor =
+                new RejectAfterFirstExecutor(rejection, true);
+        FileSyncWorker worker = worker(
+                client, mock(ManifestService.class), rejectingExecutor);
+        Thread caller = new Thread(() -> {
+            try {
+                worker.uploadFile(file);
+            } catch (Throwable exception) {
+                failure.set(exception);
+            } finally {
+                interruptRestored.set(Thread.currentThread().isInterrupted());
+            }
+        });
+
+        try {
+            caller.start();
+            assertThat(rejectingExecutor.rejectionObserved.await(
+                    2, TimeUnit.SECONDS)).isTrue();
+            assertThat(partStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            assertThat(abortCalled).isFalse();
+            releasePart.countDown();
+            caller.join(2_000);
+            assertThat(caller.isAlive()).isFalse();
+            assertThat(rootCause(failure.get())).isSameAs(rejection);
+            assertThat(interruptRestored).isTrue();
+            verify(client, times(1)).abort("Bearer test", uploadId);
+        } finally {
+            releasePart.countDown();
+            caller.interrupt();
+            worker.stopUploadExecutor();
+        }
+    }
+
+    @Test
+    void executorShutdownBeforeFirstSubmitSettlesWithoutPartTraffic()
+            throws IOException {
+        Path file = Files.writeString(
+                tempDirectory.resolve("executor-stopped.txt"), "payload");
+        UUID uploadId = UUID.randomUUID();
+        FileServiceClient client = mock(FileServiceClient.class);
+        when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
+                .thenReturn(initiation(uploadId, file));
+        when(client.abort("Bearer test", uploadId))
+                .thenReturn(ResponseEntity.noContent().build());
+        ExecutorService stoppedExecutor = Executors.newSingleThreadExecutor();
+        stoppedExecutor.shutdownNow();
+        FileSyncWorker worker = worker(
+                client, mock(ManifestService.class), stoppedExecutor);
+
+        try {
+            assertThatThrownBy(() -> worker.uploadFile(file))
+                    .isInstanceOf(IOException.class)
+                    .hasRootCauseInstanceOf(RejectedExecutionException.class);
+            verify(client, never()).uploadPart(any(), any(), anyInt(), any());
+            verify(client, times(1)).abort("Bearer test", uploadId);
+        } finally {
+            worker.stopUploadExecutor();
+        }
+    }
+
+    @Test
     void initiatesUploadsPartsAndCompletesFile() throws IOException {
         Path file = tempDirectory.resolve("hello.txt");
         Files.writeString(file, "hello");
@@ -905,6 +1000,70 @@ class FileSyncWorkerTests {
             FailureKind kind
     ) {
         return new ServiceApiException(status, "TEST", "test failure", kind);
+    }
+
+    private Throwable rootCause(Throwable failure) {
+        Throwable current = failure;
+        while (current != null && current.getCause() != null) {
+            current = current.getCause();
+        }
+        return current;
+    }
+
+    private static final class RejectAfterFirstExecutor
+            extends AbstractExecutorService {
+        private final ExecutorService delegate = Executors.newSingleThreadExecutor();
+        private final RejectedExecutionException rejection;
+        private final boolean interruptOnReject;
+        private final AtomicInteger submissions = new AtomicInteger();
+        private final CountDownLatch rejectionObserved = new CountDownLatch(1);
+
+        private RejectAfterFirstExecutor(
+                RejectedExecutionException rejection,
+                boolean interruptOnReject
+        ) {
+            this.rejection = rejection;
+            this.interruptOnReject = interruptOnReject;
+        }
+
+        @Override
+        public void execute(Runnable command) {
+            if (submissions.getAndIncrement() == 0) {
+                delegate.execute(command);
+                return;
+            }
+            if (interruptOnReject) {
+                Thread.currentThread().interrupt();
+            }
+            rejectionObserved.countDown();
+            throw rejection;
+        }
+
+        @Override
+        public void shutdown() {
+            delegate.shutdown();
+        }
+
+        @Override
+        public List<Runnable> shutdownNow() {
+            return delegate.shutdownNow();
+        }
+
+        @Override
+        public boolean isShutdown() {
+            return delegate.isShutdown();
+        }
+
+        @Override
+        public boolean isTerminated() {
+            return delegate.isTerminated();
+        }
+
+        @Override
+        public boolean awaitTermination(long timeout, TimeUnit unit)
+                throws InterruptedException {
+            return delegate.awaitTermination(timeout, unit);
+        }
     }
 
     private UploadInitiationResponse initiation(UUID uploadId, Path file) {
