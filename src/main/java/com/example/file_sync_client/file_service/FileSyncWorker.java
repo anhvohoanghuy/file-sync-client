@@ -143,60 +143,91 @@ public class FileSyncWorker implements Runnable {
         UploadInitiationResponse initiation;
         try {
             initiation = initiateFileUpload(path, checksum);
-            requireManifestService().markUploadInitiated(path, initiation);
         } catch (RemoteCallException exception) {
             if (exception.outcome() == Outcome.UNKNOWN) {
-                requireManifestService().markUnknown(
-                        path, "Upload initiation response was lost");
+                markUnknownPreservingFailure(
+                        path, "Upload initiation response was lost", exception);
                 throw new IOException(
                         "Upload initiation outcome is unknown: " + path,
                         exception);
             }
-            requireManifestService().markUploadFailed(path, Instant.now());
+            markUploadFailedQuietly(path);
             throw new IOException("Cannot initiate file upload: " + path,
                     exception);
         } catch (IOException | RuntimeException exception) {
-            requireManifestService().markUploadFailed(path, Instant.now());
+            markUploadFailedQuietly(path);
             throw exception;
         }
         UUID fileUploadId = initiation.fileUploadId();
 
         try {
-            List<Integer> uploadedPartNumbers = uploadParts(fileUploadId, parts);
-            try {
-                UploadCompletionResponse completion = remoteCallExecutor.execute(
-                        OperationSafety.NON_IDEMPOTENT,
-                        authorization -> fileServiceClient.complete(
-                                authorization,
-                                fileUploadId,
-                                new CompleteUploadRequest(
-                                        uploadedPartNumbers, checksum))
-                );
-                requireManifestService().markUploadCompleted(path, completion);
-            } catch (RemoteCallException exception) {
-                if (exception.outcome() == Outcome.UNKNOWN) {
-                    requireManifestService().markUnknown(
-                            path, "Upload completion response was lost");
-                    throw new AmbiguousCompletionException(exception);
-                }
-                throw exception;
-            }
-        } catch (AmbiguousCompletionException exception) {
-            throw new IOException(
-                    "Upload completion outcome is unknown: " + path,
-                    exception.getCause());
+            requireManifestService().markUploadInitiated(path, initiation);
+        } catch (RuntimeException projectionFailure) {
+            abortQuietly(fileUploadId);
+            markUploadFailedQuietly(path);
+            throw projectionFailure;
+        }
+
+        List<Integer> uploadedPartNumbers;
+        try {
+            uploadedPartNumbers = uploadParts(fileUploadId, parts);
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             abortQuietly(fileUploadId);
-            requireManifestService().markUploadFailed(path, Instant.now());
+            markUploadFailedQuietly(path);
             throw new IOException("Upload was interrupted: " + path, exception);
         } catch (ExecutionException | RuntimeException exception) {
             abortQuietly(fileUploadId);
-            requireManifestService().markUploadFailed(path, Instant.now());
+            markUploadFailedQuietly(path);
             Throwable cause = exception instanceof ExecutionException
                     && exception.getCause() != null
                     ? exception.getCause() : exception;
             throw new IOException("Cannot upload file: " + path, cause);
+        }
+
+        try {
+            requireManifestService().markUploadCompleting(path);
+        } catch (RuntimeException projectionFailure) {
+            abortQuietly(fileUploadId);
+            markUploadFailedQuietly(path);
+            throw new IOException(
+                    "Cannot persist upload completion marker: " + path,
+                    projectionFailure);
+        }
+
+        UploadCompletionResponse completion;
+        try {
+            completion = remoteCallExecutor.execute(
+                    OperationSafety.NON_IDEMPOTENT,
+                    authorization -> fileServiceClient.complete(
+                            authorization,
+                            fileUploadId,
+                            new CompleteUploadRequest(
+                                    uploadedPartNumbers, checksum))
+            );
+        } catch (RemoteCallException exception) {
+            if (exception.outcome() == Outcome.UNKNOWN) {
+                markUnknownPreservingFailure(
+                        path, "Upload completion response was lost", exception);
+                throw new IOException(
+                        "Upload completion outcome is unknown: " + path,
+                        exception);
+            }
+            abortQuietly(fileUploadId);
+            markUploadFailedQuietly(path);
+            throw new IOException("Cannot upload file: " + path, exception);
+        } catch (RuntimeException exception) {
+            abortQuietly(fileUploadId);
+            markUploadFailedQuietly(path);
+            throw new IOException("Cannot upload file: " + path, exception);
+        }
+
+        try {
+            requireManifestService().markUploadCompleted(path, completion);
+        } catch (RuntimeException projectionFailure) {
+            throw new IOException(
+                    "Cannot persist completed upload: " + path,
+                    projectionFailure);
         }
     }
 
@@ -241,13 +272,6 @@ public class FileSyncWorker implements Runnable {
 
     private ManifestService requireManifestService() {
         return manifestService;
-    }
-
-    private static final class AmbiguousCompletionException
-            extends RuntimeException {
-        private AmbiguousCompletionException(Throwable cause) {
-            super(cause);
-        }
     }
 
     private List<Integer> uploadParts(
@@ -324,6 +348,27 @@ public class FileSyncWorker implements Runnable {
             );
         } catch (RuntimeException abortFailure) {
             LOGGER.warn("Cannot abort upload {}", fileUploadId, abortFailure);
+        }
+    }
+
+    private void markUploadFailedQuietly(Path path) {
+        try {
+            requireManifestService().markUploadFailed(path, Instant.now());
+        } catch (RuntimeException manifestFailure) {
+            LOGGER.warn("Cannot persist failed upload state for {}", path,
+                    manifestFailure);
+        }
+    }
+
+    private void markUnknownPreservingFailure(
+            Path path,
+            String safeReason,
+            RuntimeException primaryFailure
+    ) {
+        try {
+            requireManifestService().markUnknown(path, safeReason);
+        } catch (RuntimeException manifestFailure) {
+            primaryFailure.addSuppressed(manifestFailure);
         }
     }
 

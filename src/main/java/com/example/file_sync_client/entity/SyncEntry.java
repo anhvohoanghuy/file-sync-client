@@ -104,14 +104,8 @@ public class SyncEntry {
         this.sizeBytes = sizeBytes;
         this.modifiedAt = modifiedAt;
         this.updatedAt = now;
+        clearFileMetadata();
         if (entryType == SyncEntryType.FILE) {
-            this.contentHash = null;
-            this.lastSyncedAt = null;
-            this.fileUploadId = null;
-            this.remoteObjectKey = null;
-            this.remoteRelativePath = null;
-            this.remoteStatus = null;
-            this.remoteWarning = null;
             this.syncStatus = SyncStatus.PENDING;
         } else {
             this.syncStatus = SyncStatus.SYNCED;
@@ -153,6 +147,12 @@ public class SyncEntry {
         this.updatedAt = now;
     }
 
+    public void markUploadCompleting(Instant now) {
+        this.remoteStatus = "COMPLETING";
+        this.syncStatus = SyncStatus.UNKNOWN;
+        this.updatedAt = now;
+    }
+
     public void markUploadCompleted(
             UUID fileUploadId,
             String objectKey,
@@ -167,5 +167,15 @@ public class SyncEntry {
         this.lastSyncedAt = now;
         this.syncStatus = SyncStatus.SYNCED;
         this.updatedAt = now;
+    }
+
+    private void clearFileMetadata() {
+        this.contentHash = null;
+        this.lastSyncedAt = null;
+        this.fileUploadId = null;
+        this.remoteObjectKey = null;
+        this.remoteRelativePath = null;
+        this.remoteStatus = null;
+        this.remoteWarning = null;
     }
 }

@@ -161,6 +161,13 @@ public class ManifestService {
     }
 
     @Transactional
+    public void markUploadCompleting(Path path) {
+        SyncEntry entry = requireEntry(path);
+        entry.markUploadCompleting(Instant.now());
+        entryRepository.save(entry);
+    }
+
+    @Transactional
     public void markUploadFailed(Path path, Instant failedAt) {
         SyncEntry entry = requireEntry(path);
         entry.markFailed(failedAt);
