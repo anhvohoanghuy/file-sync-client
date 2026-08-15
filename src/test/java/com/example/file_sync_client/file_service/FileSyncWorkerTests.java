@@ -132,13 +132,8 @@ class FileSyncWorkerTests {
             output.write(new byte[]{1, 2, 3});
         }
 
-        FileSyncWorker worker = new FileSyncWorker(
-                new ArrayBlockingQueue<>(1),
-                mock(FileServiceClient.class),
-                authenticationService(),
-                new FileServiceProperties("user", "password", "test-device"),
-                syncRootsProperties()
-        );
+        FileSyncWorker worker = worker(
+                mock(FileServiceClient.class), mock(ManifestService.class));
         List<byte[]> parts = worker.splitFile(file);
 
         assertThat(parts).isInstanceOf(CopyOnWriteArrayList.class);
@@ -151,13 +146,8 @@ class FileSyncWorkerTests {
     @Test
     void emptyFileProducesNoParts() throws IOException {
         Path file = Files.createFile(tempDirectory.resolve("empty.bin"));
-        FileSyncWorker worker = new FileSyncWorker(
-                new ArrayBlockingQueue<>(1),
-                mock(FileServiceClient.class),
-                authenticationService(),
-                new FileServiceProperties("user", "password", "test-device"),
-                syncRootsProperties()
-        );
+        FileSyncWorker worker = worker(
+                mock(FileServiceClient.class), mock(ManifestService.class));
         List<byte[]> parts = worker.splitFile(file);
 
         assertThat(parts).isEmpty();
@@ -425,13 +415,8 @@ class FileSyncWorkerTests {
         when(client.delete("Bearer test", "test-device",
                 "documents/deleted.txt"))
                 .thenReturn(ResponseEntity.noContent().build());
-        FileSyncWorker worker = new FileSyncWorker(
-                new ArrayBlockingQueue<>(1),
-                client,
-                authenticationService,
-                new FileServiceProperties("user", "password", "test-device"),
-                syncRootsProperties()
-        );
+        FileSyncWorker worker = worker(
+                client, authenticationService, mock(ManifestService.class));
 
         worker.deleteRemoteFile(deletedFile);
 
@@ -448,13 +433,8 @@ class FileSyncWorkerTests {
         when(client.delete("Bearer test", "test-device",
                 "documents/failed.txt"))
                 .thenThrow(new IllegalStateException("network error"));
-        FileSyncWorker worker = new FileSyncWorker(
-                new ArrayBlockingQueue<>(1),
-                client,
-                authenticationService,
-                new FileServiceProperties("user", "password", "test-device"),
-                syncRootsProperties()
-        );
+        FileSyncWorker worker = worker(
+                client, authenticationService, mock(ManifestService.class));
 
         org.assertj.core.api.Assertions.assertThatThrownBy(
                         () -> worker.deleteRemoteFile(deletedFile))

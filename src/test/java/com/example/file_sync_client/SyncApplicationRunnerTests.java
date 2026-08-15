@@ -19,6 +19,7 @@ import com.example.file_sync_client.file_service.FileWatcherService;
 import com.example.file_sync_client.file_service.client.FileServiceClient;
 import com.example.file_sync_client.file_service.dto.FileStatus;
 import com.example.file_sync_client.file_service.dto.UploadInitiationResponse;
+import com.example.file_sync_client.file_service.error.RemoteCallExecutor;
 import com.example.file_sync_client.manifest.ManifestService;
 import com.example.file_sync_client.manifest.SyncRootsProperties;
 import com.example.file_sync_client.config.FileServiceProperties;
@@ -156,14 +157,16 @@ class SyncApplicationRunnerTests {
                 });
         SyncRootsProperties roots = new SyncRootsProperties();
         roots.setRoots(List.of(tempDirectory));
+        ManifestService manifestService = mock(ManifestService.class);
         FileSyncWorker worker = new FileSyncWorker(
                 new ArrayBlockingQueue<>(4),
                 client,
                 authenticationService,
+                new RemoteCallExecutor(authenticationService),
                 new FileServiceProperties("user", "password", "device-1"),
-                roots
+                roots,
+                manifestService
         );
-        ManifestService manifestService = mock(ManifestService.class);
         when(manifestService.reconcileConfiguredRoots()).thenReturn(List.of(
                 new FileChangeMessage(FileChangeType.CREATE, file)
         ));
@@ -248,12 +251,16 @@ class SyncApplicationRunnerTests {
 
     @Test
     void workerRejectsEnqueueAfterIntakeStops() {
+        AuthenticationService authenticationService =
+                mock(AuthenticationService.class);
         FileSyncWorker worker = new FileSyncWorker(
                 new ArrayBlockingQueue<>(2),
                 mock(FileServiceClient.class),
-                mock(AuthenticationService.class),
+                authenticationService,
+                new RemoteCallExecutor(authenticationService),
                 new FileServiceProperties("user", "password", "device-1"),
-                roots(tempDirectory)
+                roots(tempDirectory),
+                mock(ManifestService.class)
         );
         FileChangeMessage first = new FileChangeMessage(
                 FileChangeType.CREATE, tempDirectory.resolve("first.txt"));
@@ -280,12 +287,16 @@ class SyncApplicationRunnerTests {
             releaseOffer.await();
             return true;
         });
+        AuthenticationService authenticationService =
+                mock(AuthenticationService.class);
         FileSyncWorker worker = new FileSyncWorker(
                 queue,
                 mock(FileServiceClient.class),
-                mock(AuthenticationService.class),
+                authenticationService,
+                new RemoteCallExecutor(authenticationService),
                 new FileServiceProperties("user", "password", "device-1"),
-                roots(tempDirectory)
+                roots(tempDirectory),
+                mock(ManifestService.class)
         );
         FileChangeMessage first = new FileChangeMessage(
                 FileChangeType.CREATE, tempDirectory.resolve("first.txt"));

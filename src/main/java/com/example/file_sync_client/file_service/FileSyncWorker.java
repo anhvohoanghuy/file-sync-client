@@ -79,19 +79,6 @@ public class FileSyncWorker implements Runnable {
         this.manifestService = manifestService;
     }
 
-    /** Compatibility constructor retained for focused lifecycle tests. */
-    public FileSyncWorker(
-            BlockingQueue<FileChangeMessage> messageQueue,
-            FileServiceClient fileServiceClient,
-            AuthenticationService authenticationService,
-            FileServiceProperties fileServiceProperties,
-            SyncRootsProperties syncRootsProperties
-    ) {
-        this(messageQueue, fileServiceClient, authenticationService,
-                new RemoteCallExecutor(authenticationService),
-                fileServiceProperties, syncRootsProperties, null);
-    }
-
     public boolean enqueue(FileChangeMessage message) {
         synchronized (accepting) {
             if (!accepting.get()) {
@@ -241,9 +228,6 @@ public class FileSyncWorker implements Runnable {
     }
 
     private ManifestService requireManifestService() {
-        if (manifestService == null) {
-            throw new IllegalStateException("ManifestService is required");
-        }
         return manifestService;
     }
 
