@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -125,6 +126,100 @@ class FileSyncWorkerTests {
         verify(client, never()).abort(any(), any());
         verify(manifestService).markUnknown(
                 eq(file), eq("Upload completion response was lost"));
+    }
+
+    @Test
+    void initiationProjectionFailureAbortsConfirmedUploadOnce() throws IOException {
+        Path file = tempDirectory.resolve("initiation-projection.txt");
+        Files.writeString(file, "payload");
+        UUID uploadId = UUID.randomUUID();
+        FileServiceClient client = mock(FileServiceClient.class);
+        ManifestService manifestService = mock(ManifestService.class);
+        IllegalStateException projectionFailure =
+                new IllegalStateException("manifest initiation write failed");
+        when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
+                .thenReturn(initiation(uploadId, file));
+        doThrow(projectionFailure).when(manifestService)
+                .markUploadInitiated(eq(file), any());
+        when(client.abort("Bearer test", uploadId))
+                .thenThrow(new IllegalStateException("abort also failed"));
+        FileSyncWorker worker = worker(client, manifestService);
+
+        try {
+            assertThatThrownBy(() -> worker.uploadFile(file))
+                    .isSameAs(projectionFailure);
+        } finally {
+            worker.stopUploadExecutor();
+        }
+
+        verify(client, times(1)).abort("Bearer test", uploadId);
+        verify(client, never()).uploadPart(any(), any(), anyInt(), any());
+        verify(client, never()).complete(any(), any(), any());
+    }
+
+    @Test
+    void completionProjectionFailureNeverAbortsConfirmedCompletion()
+            throws IOException {
+        Path file = tempDirectory.resolve("completion-projection.txt");
+        Files.writeString(file, "payload");
+        UUID uploadId = UUID.randomUUID();
+        FileServiceClient client = mock(FileServiceClient.class);
+        ManifestService manifestService = mock(ManifestService.class);
+        UploadCompletionResponse completion = new UploadCompletionResponse(
+                uploadId, "object/completed", 7L, "sha256:server",
+                FileStatus.COMPLETED);
+        when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
+                .thenReturn(initiation(uploadId, file));
+        when(client.uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any()))
+                .thenReturn(new UploadPartResponse(
+                        uploadId, 1, "etag", FileStatus.UPLOADING));
+        when(client.complete(eq("Bearer test"), eq(uploadId), any()))
+                .thenReturn(completion);
+        doThrow(new IllegalStateException("manifest completion write failed"))
+                .when(manifestService).markUploadCompleted(file, completion);
+        FileSyncWorker worker = worker(client, manifestService);
+
+        try {
+            assertThatThrownBy(() -> worker.uploadFile(file))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining("persist completed upload");
+        } finally {
+            worker.stopUploadExecutor();
+        }
+
+        verify(manifestService).markUploadCompleting(file);
+        verify(client).complete(eq("Bearer test"), eq(uploadId), any());
+        verify(client, never()).abort(any(), any());
+        verify(manifestService, never()).markUploadFailed(any(), any());
+    }
+
+    @Test
+    void preCompletionMarkerFailureAbortsWithoutCallingComplete()
+            throws IOException {
+        Path file = tempDirectory.resolve("pre-completion-marker.txt");
+        Files.writeString(file, "payload");
+        UUID uploadId = UUID.randomUUID();
+        FileServiceClient client = mock(FileServiceClient.class);
+        ManifestService manifestService = mock(ManifestService.class);
+        when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
+                .thenReturn(initiation(uploadId, file));
+        when(client.uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any()))
+                .thenReturn(new UploadPartResponse(
+                        uploadId, 1, "etag", FileStatus.UPLOADING));
+        doThrow(new IllegalStateException("cannot persist completing marker"))
+                .when(manifestService).markUploadCompleting(file);
+        FileSyncWorker worker = worker(client, manifestService);
+
+        try {
+            assertThatThrownBy(() -> worker.uploadFile(file))
+                    .isInstanceOf(IOException.class)
+                    .hasRootCauseMessage("cannot persist completing marker");
+        } finally {
+            worker.stopUploadExecutor();
+        }
+
+        verify(client, never()).complete(any(), any(), any());
+        verify(client, times(1)).abort("Bearer test", uploadId);
     }
 
     @Test

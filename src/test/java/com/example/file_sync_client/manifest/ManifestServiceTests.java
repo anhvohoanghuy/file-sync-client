@@ -157,4 +157,30 @@ class ManifestServiceTests {
         assertThat(entry.getSyncStatus()).isEqualTo(SyncStatus.PENDING_DELETE);
         verify(entryRepository, times(2)).save(entry);
     }
+
+    @Test
+    void fileToDirectoryTransitionClearsRemoteMetadata() throws Exception {
+        Path path = tempDirectory.resolve("documents/file.txt");
+        UUID uploadId = UUID.randomUUID();
+        manifestService.markUploadInitiated(path, new UploadInitiationResponse(
+                uploadId, "objects/upload", "files", FileStatus.INITIATED,
+                "remote/file.txt", "provider warning"));
+        manifestService.markUploadCompleted(path, new UploadCompletionResponse(
+                uploadId, "objects/completed", 17L,
+                "sha256:server-checksum", FileStatus.COMPLETED));
+        java.nio.file.Files.createDirectories(path);
+
+        manifestService.handleFilesystemEvent(FileChangeType.MODIFY, path);
+
+        assertThat(entry.getEntryType()).isEqualTo(SyncEntryType.DIRECTORY);
+        assertThat(entry.getSizeBytes()).isNull();
+        assertThat(entry.getContentHash()).isNull();
+        assertThat(entry.getLastSyncedAt()).isNull();
+        assertThat(entry.getFileUploadId()).isNull();
+        assertThat(entry.getRemoteObjectKey()).isNull();
+        assertThat(entry.getRemoteRelativePath()).isNull();
+        assertThat(entry.getRemoteStatus()).isNull();
+        assertThat(entry.getRemoteWarning()).isNull();
+        assertThat(entry.getSyncStatus()).isEqualTo(SyncStatus.SYNCED);
+    }
 }
