@@ -412,14 +412,23 @@ class FileSyncWorkerTests {
     void cancelledBeforeStartCountsAsSettledExactlyOnce() throws Exception {
         Path file = multipartFile("queued-cancel.bin");
         UUID uploadId = UUID.randomUUID();
+        CountDownLatch firstStarted = new CountDownLatch(1);
+        CountDownLatch releaseFailure = new CountDownLatch(1);
         FileServiceClient client = mock(FileServiceClient.class);
         when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
                 .thenReturn(initiation(uploadId, file));
         when(client.uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any()))
-                .thenThrow(serviceFailure(400, FailureKind.VALIDATION_OR_CONFLICT));
+                .thenAnswer(invocation -> {
+                    firstStarted.countDown();
+                    releaseFailure.await();
+                    throw serviceFailure(
+                            400, FailureKind.VALIDATION_OR_CONFLICT);
+                });
         when(client.abort("Bearer test", uploadId))
                 .thenReturn(ResponseEntity.noContent().build());
-        ExecutorService singleUploadThread = Executors.newSingleThreadExecutor();
+        java.util.concurrent.ThreadPoolExecutor singleUploadThread =
+                (java.util.concurrent.ThreadPoolExecutor)
+                        Executors.newFixedThreadPool(1);
         FileSyncWorker worker = worker(
                 client, mock(ManifestService.class), singleUploadThread);
         ExecutorService caller = Executors.newSingleThreadExecutor();
@@ -429,11 +438,21 @@ class FileSyncWorkerTests {
                 assertThatThrownBy(() -> worker.uploadFile(file))
                         .isInstanceOf(IOException.class);
             });
+            assertThat(firstStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            long queueDeadline = System.nanoTime()
+                    + TimeUnit.SECONDS.toNanos(2);
+            while (singleUploadThread.getQueue().isEmpty()
+                    && System.nanoTime() < queueDeadline) {
+                Thread.onSpinWait();
+            }
+            assertThat(singleUploadThread.getQueue()).hasSize(1);
+            releaseFailure.countDown();
             result.get(1, TimeUnit.SECONDS);
             verify(client, never()).uploadPart(
                     eq("Bearer test"), eq(uploadId), eq(2), any());
             verify(client, times(1)).abort("Bearer test", uploadId);
         } finally {
+            releaseFailure.countDown();
             caller.shutdownNow();
             worker.stopUploadExecutor();
         }
