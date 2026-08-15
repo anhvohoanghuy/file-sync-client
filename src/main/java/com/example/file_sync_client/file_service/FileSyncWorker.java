@@ -32,6 +32,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Component
 @RequiredArgsConstructor
@@ -51,14 +52,30 @@ public class FileSyncWorker implements Runnable {
     private final SyncRootsProperties syncRootsProperties;
     private final ExecutorService uploadExecutor =
             Executors.newFixedThreadPool(UPLOAD_THREAD_COUNT);
+    private final AtomicBoolean accepting = new AtomicBoolean(true);
 
     public boolean enqueue(FileChangeMessage message) {
-        boolean accepted = messageQueue.offer(message);
-        if (!accepted) {
-            LOGGER.warn("Queue is full; cannot enqueue {} event for {}",
-                    message.type(), message.path());
+        synchronized (accepting) {
+            if (!accepting.get()) {
+                LOGGER.debug(
+                        "File sync intake is closed; rejecting {} event for {}",
+                        message.type(), message.path()
+                );
+                return false;
+            }
+            boolean accepted = messageQueue.offer(message);
+            if (!accepted) {
+                LOGGER.warn("Queue is full; cannot enqueue {} event for {}",
+                        message.type(), message.path());
+            }
+            return accepted;
         }
-        return accepted;
+    }
+
+    public void stopAccepting() {
+        synchronized (accepting) {
+            accepting.set(false);
+        }
     }
 
     @Override

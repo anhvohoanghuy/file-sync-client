@@ -14,21 +14,26 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 @Component
 public class SyncApplicationRunner implements ApplicationRunner {
     private static final Logger LOGGER =
             LogManager.getLogger(SyncApplicationRunner.class);
+    static final Duration SHUTDOWN_TIMEOUT = Duration.ofSeconds(10);
 
     private final AuthenticationService authenticationService;
     private final ManifestService manifestService;
     private final SyncRootsProperties syncRootsProperties;
     private final FileWatcherService watcher;
     private final FileSyncWorker worker;
-    private final ExecutorService executor = Executors.newFixedThreadPool(2);
+    private final ExecutorService executor;
+    private final Duration shutdownTimeout;
 
     public SyncApplicationRunner(
             AuthenticationService authenticationService,
@@ -37,11 +42,36 @@ public class SyncApplicationRunner implements ApplicationRunner {
             FileWatcherService watcher,
             FileSyncWorker worker
     ) {
+        this(
+                authenticationService,
+                manifestService,
+                syncRootsProperties,
+                watcher,
+                worker,
+                Executors.newFixedThreadPool(2),
+                SHUTDOWN_TIMEOUT
+        );
+    }
+
+    SyncApplicationRunner(
+            AuthenticationService authenticationService,
+            ManifestService manifestService,
+            SyncRootsProperties syncRootsProperties,
+            FileWatcherService watcher,
+            FileSyncWorker worker,
+            ExecutorService executor,
+            Duration shutdownTimeout
+    ) {
         this.authenticationService = authenticationService;
         this.manifestService = manifestService;
         this.syncRootsProperties = syncRootsProperties;
         this.watcher = watcher;
         this.worker = worker;
+        this.executor = Objects.requireNonNull(executor, "executor must not be null");
+        this.shutdownTimeout = Objects.requireNonNull(
+                shutdownTimeout,
+                "shutdownTimeout must not be null"
+        );
     }
 
     @Override
@@ -65,6 +95,18 @@ public class SyncApplicationRunner implements ApplicationRunner {
     @PreDestroy
     public void stop() {
         LOGGER.info("Stopping file sync background tasks");
+        worker.stopAccepting();
         executor.shutdownNow();
+        try {
+            executor.awaitTermination(
+                    shutdownTimeout.toMillis(),
+                    TimeUnit.MILLISECONDS
+            );
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            LOGGER.debug("Interrupted while waiting for file sync tasks to stop");
+        } finally {
+            authenticationService.logout();
+        }
     }
 }

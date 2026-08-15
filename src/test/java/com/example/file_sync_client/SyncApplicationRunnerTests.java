@@ -6,6 +6,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -26,9 +28,11 @@ import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -260,6 +264,53 @@ class SyncApplicationRunnerTests {
             worker.stopAccepting();
             assertThat(worker.enqueue(rejected)).isFalse();
         } finally {
+            worker.stopUploadExecutor();
+        }
+    }
+
+    @Test
+    void stoppingIntakeLinearizesWithConcurrentEnqueue() throws Exception {
+        @SuppressWarnings("unchecked")
+        BlockingQueue<FileChangeMessage> queue = mock(BlockingQueue.class);
+        CountDownLatch offerEntered = new CountDownLatch(1);
+        CountDownLatch releaseOffer = new CountDownLatch(1);
+        when(queue.offer(any())).thenAnswer(invocation -> {
+            offerEntered.countDown();
+            releaseOffer.await();
+            return true;
+        });
+        FileSyncWorker worker = new FileSyncWorker(
+                queue,
+                mock(FileServiceClient.class),
+                mock(AuthenticationService.class),
+                new FileServiceProperties("user", "password", "device-1"),
+                roots(tempDirectory)
+        );
+        FileChangeMessage first = new FileChangeMessage(
+                FileChangeType.CREATE, tempDirectory.resolve("first.txt"));
+        FileChangeMessage rejected = new FileChangeMessage(
+                FileChangeType.CREATE, tempDirectory.resolve("rejected.txt"));
+        CountDownLatch stopStarted = new CountDownLatch(1);
+        ExecutorService callers = Executors.newFixedThreadPool(2);
+
+        try {
+            Future<Boolean> enqueue = callers.submit(() -> worker.enqueue(first));
+            assertThat(offerEntered.await(2, TimeUnit.SECONDS)).isTrue();
+            Future<?> stop = callers.submit(() -> {
+                stopStarted.countDown();
+                worker.stopAccepting();
+            });
+            assertThat(stopStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            assertThat(stop.isDone()).isFalse();
+
+            releaseOffer.countDown();
+            assertThat(enqueue.get()).isTrue();
+            stop.get();
+            assertThat(worker.enqueue(rejected)).isFalse();
+            verify(queue, times(1)).offer(any());
+        } finally {
+            releaseOffer.countDown();
+            callers.shutdownNow();
             worker.stopUploadExecutor();
         }
     }
