@@ -25,7 +25,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 
 @FeignClient(
         name = "file-service",
-        url = "${file-service.url:http://localhost:8080}"
+        url = "${file-service.url:http://localhost:8080}",
+        configuration = FileServiceFeignConfiguration.class
 )
 public interface FileServiceClient {
 
