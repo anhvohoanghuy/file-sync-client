@@ -7,7 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
-import java.util.regex.Pattern;
+import java.util.Set;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -15,29 +15,22 @@ import tools.jackson.databind.ObjectMapper;
 public final class FileServiceErrorDecoder implements ErrorDecoder {
 
     private static final int MAX_BODY_BYTES = 16 * 1024;
-    private static final int MAX_CODE_CHARS = 64;
-    private static final int MAX_MESSAGE_CHARS = 256;
     private static final String FALLBACK_MESSAGE = "Remote service request failed";
-    private static final Pattern BEARER_TOKEN = Pattern.compile(
-            "(?i)\\bbearer\\s+[^\\s,;]+"
+    private static final Set<String> ALLOWED_PROVIDER_CODES = Set.of(
+            "UNAUTHENTICATED",
+            "TOKEN_EXPIRED",
+            "ACCESS_TOKEN_EXPIRED",
+            "JWT_EXPIRED",
+            "INVALID_TOKEN"
     );
-    private static final Pattern SECRET_ASSIGNMENT = Pattern.compile(
-            "(?i)\\b(password|refresh[_ -]?token|access[_ -]?token)"
-                    + "\\s*[:=]\\s*[^\\s,;]+"
-    );
-    private static final Pattern SAFE_CODE = Pattern.compile("[A-Za-z0-9_-]+");
 
     private final ObjectMapper objectMapper;
-    private final String configuredUsername;
-    private final String configuredPassword;
 
     public FileServiceErrorDecoder(
             ObjectMapper objectMapper,
             FileServiceProperties properties
     ) {
         this.objectMapper = objectMapper;
-        this.configuredUsername = properties.username();
-        this.configuredPassword = properties.password();
     }
 
     @Override
@@ -45,8 +38,8 @@ public final class FileServiceErrorDecoder implements ErrorDecoder {
         int status = response.status();
         ParsedError parsed = parseKnownFields(response);
         String code = sanitizeCode(parsed.code(), status);
-        String message = sanitizeMessage(parsed.message());
-        return new ServiceApiException(status, code, message, classify(status));
+        return new ServiceApiException(
+                status, code, FALLBACK_MESSAGE, classify(status));
     }
 
     private ParsedError parseKnownFields(Response response) {
@@ -79,35 +72,12 @@ public final class FileServiceErrorDecoder implements ErrorDecoder {
     }
 
     private String sanitizeCode(String candidate, int status) {
-        if (candidate == null || candidate.isBlank()
-                || candidate.length() > MAX_CODE_CHARS
-                || !SAFE_CODE.matcher(candidate).matches()) {
+        if (candidate == null || candidate.isBlank()) {
             return "HTTP_" + status;
         }
-        return candidate.toUpperCase(Locale.ROOT);
-    }
-
-    private String sanitizeMessage(String candidate) {
-        if (candidate == null || candidate.isBlank()) {
-            return FALLBACK_MESSAGE;
-        }
-        String safe = candidate.replaceAll("[\\p{Cntrl}&&[^\\r\\n\\t]]", "?")
-                .replace('\r', ' ').replace('\n', ' ').replace('\t', ' ');
-        safe = BEARER_TOKEN.matcher(safe).replaceAll("[REDACTED]");
-        safe = SECRET_ASSIGNMENT.matcher(safe).replaceAll("$1=[REDACTED]");
-        safe = redactConfiguredValue(safe, configuredUsername);
-        safe = redactConfiguredValue(safe, configuredPassword);
-        if (safe.length() > MAX_MESSAGE_CHARS) {
-            safe = safe.substring(0, MAX_MESSAGE_CHARS) + "...";
-        }
-        return safe;
-    }
-
-    private String redactConfiguredValue(String text, String secret) {
-        if (secret == null || secret.isBlank()) {
-            return text;
-        }
-        return text.replace(secret, "[REDACTED]");
+        String normalized = candidate.toUpperCase(Locale.ROOT);
+        return ALLOWED_PROVIDER_CODES.contains(normalized)
+                ? normalized : "HTTP_" + status;
     }
 
     private ServiceApiException.FailureKind classify(int status) {

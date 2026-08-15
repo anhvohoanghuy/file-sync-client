@@ -254,11 +254,13 @@ class FileSyncWorkerTests {
 
     @Test
     void rejectsSymlinkSwapWithoutRemoteCall() throws IOException {
-        Path outside = tempDirectory.resolveSibling(
-                "outside-" + UUID.randomUUID() + ".txt");
-        Path link = tempDirectory.resolve("queued.txt");
-        Files.writeString(outside, "outside payload");
-        Files.createSymbolicLink(link, outside);
+        Path outside = Files.createDirectories(tempDirectory.resolveSibling(
+                "outside-" + UUID.randomUUID()));
+        Path outsideFile = outside.resolve("queued.txt");
+        Path linkedDirectory = tempDirectory.resolve("linked-outside");
+        Path link = linkedDirectory.resolve("queued.txt");
+        Files.writeString(outsideFile, "outside payload");
+        createDirectoryLink(linkedDirectory, outside);
         FileServiceClient client = mock(FileServiceClient.class);
         FileSyncWorker worker = worker(client, mock(ManifestService.class));
 
@@ -269,6 +271,8 @@ class FileSyncWorkerTests {
             verifyNoInteractions(client);
         } finally {
             worker.stopUploadExecutor();
+            Files.deleteIfExists(linkedDirectory);
+            Files.deleteIfExists(outsideFile);
             Files.deleteIfExists(outside);
         }
     }
@@ -728,5 +732,29 @@ class FileSyncWorkerTests {
         SyncRootsProperties properties = new SyncRootsProperties();
         properties.setRoots(List.of(tempDirectory));
         return properties;
+    }
+
+    private void createDirectoryLink(Path link, Path target) throws IOException {
+        try {
+            Files.createSymbolicLink(link, target);
+        } catch (java.nio.file.FileSystemException exception) {
+            if (!System.getProperty("os.name").toLowerCase().contains("win")) {
+                throw exception;
+            }
+            Process process = new ProcessBuilder(
+                    System.getenv("ComSpec"), "/c", "mklink", "/J",
+                    link.toString(), target.toString())
+                    .redirectErrorStream(true)
+                    .start();
+            try {
+                if (process.waitFor() != 0) {
+                    throw new IOException("Cannot create Windows test junction");
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Interrupted creating test junction",
+                        interrupted);
+            }
+        }
     }
 }

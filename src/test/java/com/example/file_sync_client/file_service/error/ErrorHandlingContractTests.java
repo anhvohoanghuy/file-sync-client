@@ -92,8 +92,9 @@ class ErrorHandlingContractTests {
 
         assertThat(failure).isInstanceOf(ServiceApiException.class);
         assertThat(failure.getMessage())
-                .doesNotContain(PASSWORD, ACCESS_TOKEN, "Bearer provider-token")
-                .contains("[REDACTED]");
+                .doesNotContain(PASSWORD, ACCESS_TOKEN, "Bearer provider-token");
+        assertThat(((ServiceApiException) failure).safeProviderMessage())
+                .isEqualTo("Remote service request failed");
     }
 
     @Test

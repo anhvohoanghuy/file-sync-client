@@ -23,8 +23,7 @@ public final class ServiceApiException extends RuntimeException {
             FailureKind failureKind
     ) {
         super("File service request failed [status=" + httpStatus
-                + ", code=" + providerCode + ", kind=" + failureKind
-                + "]: " + safeProviderMessage);
+                + ", code=" + providerCode + ", kind=" + failureKind + "]");
         this.httpStatus = httpStatus;
         this.providerCode = providerCode;
         this.safeProviderMessage = safeProviderMessage;
