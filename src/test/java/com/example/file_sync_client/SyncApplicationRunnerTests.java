@@ -1,6 +1,9 @@
 package com.example.file_sync_client;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -11,15 +14,32 @@ import com.example.file_sync_client.Dto.FileChangeType;
 import com.example.file_sync_client.file_service.AuthenticationService;
 import com.example.file_sync_client.file_service.FileSyncWorker;
 import com.example.file_sync_client.file_service.FileWatcherService;
+import com.example.file_sync_client.file_service.client.FileServiceClient;
+import com.example.file_sync_client.file_service.dto.FileStatus;
+import com.example.file_sync_client.file_service.dto.UploadInitiationResponse;
 import com.example.file_sync_client.manifest.ManifestService;
 import com.example.file_sync_client.manifest.SyncRootsProperties;
+import com.example.file_sync_client.config.FileServiceProperties;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.InOrder;
 import org.springframework.boot.ApplicationArguments;
+import org.springframework.http.ResponseEntity;
 
 class SyncApplicationRunnerTests {
+
+    @TempDir
+    private Path tempDirectory;
 
     @Test
     void startsOnlyAfterAuthenticatedIdentityIsValidated() throws Exception {
@@ -89,5 +109,181 @@ class SyncApplicationRunnerTests {
                 .hasMessage("Authenticated identity validation failed");
 
         verifyNoInteractions(manifestService, watcher, worker);
+    }
+
+    @Test
+    void waitsForInFlightAbortBeforeLogout() throws Exception {
+        Path file = tempDirectory.resolve("in-flight.txt");
+        Files.writeString(file, "upload content");
+        UUID uploadId = UUID.randomUUID();
+        CountDownLatch partStarted = new CountDownLatch(1);
+        CountDownLatch releasePart = new CountDownLatch(1);
+        CountDownLatch abortCompleted = new CountDownLatch(1);
+        FileServiceClient client = mock(FileServiceClient.class);
+        AuthenticationService authenticationService =
+                mock(AuthenticationService.class);
+        when(authenticationService.authorizationHeader())
+                .thenReturn("Bearer active-token");
+        when(client.initiate(eq("Bearer active-token"), eq("device-1"), any()))
+                .thenReturn(new UploadInitiationResponse(
+                        uploadId,
+                        "in-flight.txt",
+                        "files",
+                        FileStatus.INITIATED,
+                        "in-flight.txt",
+                        null
+                ));
+        when(client.uploadPart(eq("Bearer active-token"), eq(uploadId),
+                eq(1), any())).thenAnswer(invocation -> {
+                    partStarted.countDown();
+                    try {
+                        releasePart.await();
+                    } catch (InterruptedException exception) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException("part interrupted");
+                    }
+                    throw new AssertionError("Upload part should be interrupted");
+                });
+        when(client.abort("Bearer active-token", uploadId))
+                .thenAnswer(invocation -> {
+                    abortCompleted.countDown();
+                    return ResponseEntity.noContent().build();
+                });
+        SyncRootsProperties roots = new SyncRootsProperties();
+        roots.setRoots(List.of(tempDirectory));
+        FileSyncWorker worker = new FileSyncWorker(
+                new ArrayBlockingQueue<>(4),
+                client,
+                authenticationService,
+                new FileServiceProperties("user", "password", "device-1"),
+                roots
+        );
+        ManifestService manifestService = mock(ManifestService.class);
+        when(manifestService.reconcileConfiguredRoots()).thenReturn(List.of(
+                new FileChangeMessage(FileChangeType.CREATE, file)
+        ));
+        ExecutorService runnerExecutor = Executors.newFixedThreadPool(2);
+        SyncApplicationRunner runner = new SyncApplicationRunner(
+                authenticationService,
+                manifestService,
+                roots,
+                mock(FileWatcherService.class),
+                worker,
+                runnerExecutor,
+                Duration.ofSeconds(2)
+        );
+
+        try {
+            runner.run(mock(ApplicationArguments.class));
+            assertThat(partStarted.await(2, TimeUnit.SECONDS)).isTrue();
+
+            runner.stop();
+
+            assertThat(abortCompleted.getCount()).isZero();
+            InOrder cleanup = inOrder(client, authenticationService);
+            cleanup.verify(client).abort("Bearer active-token", uploadId);
+            cleanup.verify(authenticationService).logout();
+        } finally {
+            releasePart.countDown();
+            runnerExecutor.shutdownNow();
+            worker.stopUploadExecutor();
+        }
+    }
+
+    @Test
+    void stopRejectsNewIntakeAndUsesBoundedWaitBeforeLogout()
+            throws Exception {
+        AuthenticationService authenticationService =
+                mock(AuthenticationService.class);
+        FileSyncWorker worker = mock(FileSyncWorker.class);
+        ExecutorService executor = mock(ExecutorService.class);
+        Duration timeout = Duration.ofMillis(25);
+        when(executor.awaitTermination(timeout.toMillis(),
+                TimeUnit.MILLISECONDS)).thenReturn(false);
+        SyncApplicationRunner runner = runner(
+                authenticationService, worker, executor, timeout);
+
+        runner.stop();
+
+        InOrder shutdown = inOrder(worker, executor, authenticationService);
+        shutdown.verify(worker).stopAccepting();
+        shutdown.verify(executor).shutdownNow();
+        shutdown.verify(executor).awaitTermination(
+                timeout.toMillis(), TimeUnit.MILLISECONDS);
+        shutdown.verify(authenticationService).logout();
+    }
+
+    @Test
+    void interruptedShutdownRestoresInterruptAndStillLogsOutLast()
+            throws Exception {
+        AuthenticationService authenticationService =
+                mock(AuthenticationService.class);
+        FileSyncWorker worker = mock(FileSyncWorker.class);
+        ExecutorService executor = mock(ExecutorService.class);
+        Duration timeout = Duration.ofMillis(25);
+        when(executor.awaitTermination(timeout.toMillis(),
+                TimeUnit.MILLISECONDS)).thenThrow(new InterruptedException());
+        SyncApplicationRunner runner = runner(
+                authenticationService, worker, executor, timeout);
+
+        try {
+            runner.stop();
+
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            InOrder shutdown = inOrder(worker, executor, authenticationService);
+            shutdown.verify(worker).stopAccepting();
+            shutdown.verify(executor).shutdownNow();
+            shutdown.verify(executor).awaitTermination(
+                    timeout.toMillis(), TimeUnit.MILLISECONDS);
+            shutdown.verify(authenticationService).logout();
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    void workerRejectsEnqueueAfterIntakeStops() {
+        FileSyncWorker worker = new FileSyncWorker(
+                new ArrayBlockingQueue<>(2),
+                mock(FileServiceClient.class),
+                mock(AuthenticationService.class),
+                new FileServiceProperties("user", "password", "device-1"),
+                roots(tempDirectory)
+        );
+        FileChangeMessage first = new FileChangeMessage(
+                FileChangeType.CREATE, tempDirectory.resolve("first.txt"));
+        FileChangeMessage rejected = new FileChangeMessage(
+                FileChangeType.CREATE, tempDirectory.resolve("rejected.txt"));
+
+        try {
+            assertThat(worker.enqueue(first)).isTrue();
+            worker.stopAccepting();
+            assertThat(worker.enqueue(rejected)).isFalse();
+        } finally {
+            worker.stopUploadExecutor();
+        }
+    }
+
+    private SyncApplicationRunner runner(
+            AuthenticationService authenticationService,
+            FileSyncWorker worker,
+            ExecutorService executor,
+            Duration timeout
+    ) {
+        return new SyncApplicationRunner(
+                authenticationService,
+                mock(ManifestService.class),
+                roots(tempDirectory),
+                mock(FileWatcherService.class),
+                worker,
+                executor,
+                timeout
+        );
+    }
+
+    private SyncRootsProperties roots(Path root) {
+        SyncRootsProperties properties = new SyncRootsProperties();
+        properties.setRoots(List.of(root));
+        return properties;
     }
 }
