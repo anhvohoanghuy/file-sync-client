@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 1
 current_phase_name: Service-Compatible Sync Client
 status: planning
-stopped_at: Completed 01-04-PLAN.md
-last_updated: "2026-08-15T05:51:44.102Z"
+stopped_at: Completed 01-05-PLAN.md
+last_updated: "2026-08-15T06:00:15.293Z"
 last_activity: 2026-08-15
 last_activity_desc: Mapped client and service contracts; user approved all appropriate endpoints.
 progress:
   total_phases: 1
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 5
-  completed_plans: 4
+  completed_plans: 5
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-08-15)
 ## Current Position
 
 Phase: 1 of 1 (Service-Compatible Sync Client)
-Plan: 4 of 5 in current phase
+Plan: 5 of 5 in current phase
 Status: Ready to execute
 Last activity: 2026-08-15 - Mapped client and service contracts; user approved all appropriate endpoints.
 
-Progress: [████████░░] 80%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
@@ -55,6 +55,7 @@ Progress: [████████░░] 80%
 | Phase 01 P02 | 10min | 2 tasks | 4 files |
 | Phase 01 P03 | 10min | 2 tasks | 9 files |
 | Phase 01 P04 | 11min | 2 tasks | 7 files |
+| Phase 01 P05 | 7min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -79,6 +80,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 01]: Zero-byte files stop locally as UNSUPPORTED before checksum or HTTP initiation. — The provider requires positive part content and cannot complete an upload with no parts.
 - [Phase 01]: Lost initiate or complete responses become UNKNOWN without replay or abort. — The provider exposes neither idempotency keys nor upload reconciliation, and completion may already have committed.
 - [Phase 01]: Only part upload receives idempotent retry; abort is one best-effort cleanup attempt. — This preserves bounded recovery without masking or duplicating non-idempotent state transitions.
+- [Phase 01]: Provider upload metadata is stored only on the existing deepest-root manifest row through focused entity transitions.
+- [Phase 01]: Definite terminal failures retain initiation diagnostics, while ambiguous initiate or complete responses remain UNKNOWN.
+- [Phase 01]: Local deletion stays PENDING_DELETE and the Feign surface contains no remote delete operation.
 
 ### Pending Todos
 
@@ -96,6 +100,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-08-15T05:51:44.092Z
-Stopped at: Completed 01-04-PLAN.md
+Last session: 2026-08-15T06:00:15.283Z
+Stopped at: Completed 01-05-PLAN.md
 Resume file: None

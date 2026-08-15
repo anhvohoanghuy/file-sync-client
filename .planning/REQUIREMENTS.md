@@ -16,7 +16,7 @@
 
 - [x] **UPLD-01**: Client uploads non-empty files using the service's initiate, part, and complete endpoint contracts with required bearer and device headers; zero-byte files are recorded locally as unsupported/failed before initiate and produce no service call.
 - [x] **UPLD-02**: Client calls `POST /files/uploads/{id}/abort` after a terminal failure that occurs after upload initiation.
-- [ ] **UPLD-03**: Client records the server-returned upload status, checksum, object key, relative path, and warning where the local manifest model permits it.
+- [x] **UPLD-03**: Client records the server-returned upload status, checksum, object key, relative path, and warning where the local manifest model permits it.
 
 ### Error Handling
 
@@ -25,12 +25,12 @@
 
 ### Deletion Compatibility
 
-- [ ] **SYNC-01**: Local deletion no longer calls the nonexistent `DELETE /files` endpoint and remains explicitly represented as pending/unsupported.
+- [x] **SYNC-01**: Local deletion no longer calls the nonexistent `DELETE /files` endpoint and remains explicitly represented as pending/unsupported.
 
 ### Verification
 
-- [ ] **TEST-01**: HTTP contract tests cover login, refresh, logout, current-user validation, initiate, part, complete, abort, structured errors, and absence of remote-delete calls.
-- [ ] **TEST-02**: Existing watcher/manifest behavior remains compatible and the full Maven test suite passes on Java 17.
+- [x] **TEST-01**: HTTP contract tests cover login, refresh, logout, current-user validation, initiate, part, complete, abort, structured errors, and absence of remote-delete calls.
+- [x] **TEST-02**: Existing watcher/manifest behavior remains compatible and the full Maven test suite passes on Java 17.
 
 ## v2 Requirements
 
@@ -59,12 +59,12 @@
 | AUTH-04 | Phase 1 | Complete |
 | UPLD-01 | Phase 1 | Complete |
 | UPLD-02 | Phase 1 | Complete |
-| UPLD-03 | Phase 1 | Pending |
+| UPLD-03 | Phase 1 | Complete |
 | ERR-01 | Phase 1 | Complete |
 | ERR-02 | Phase 1 | Complete |
-| SYNC-01 | Phase 1 | Pending |
-| TEST-01 | Phase 1 | Pending |
-| TEST-02 | Phase 1 | Pending |
+| SYNC-01 | Phase 1 | Complete |
+| TEST-01 | Phase 1 | Complete |
+| TEST-02 | Phase 1 | Complete |
 
 **Coverage:**
 
