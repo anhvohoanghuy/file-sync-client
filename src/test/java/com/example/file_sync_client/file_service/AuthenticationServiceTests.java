@@ -3,10 +3,12 @@ package com.example.file_sync_client.file_service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.example.file_sync_client.config.FileServiceProperties;
@@ -132,6 +134,117 @@ class AuthenticationServiceTests {
         verify(client, times(1)).refresh(new RefreshTokenRequest("refresh-1"));
     }
 
+    @Test
+    void rejectsUnsafeServiceOriginsBeforeLogin() {
+        List<String> unsafeOrigins = List.of(
+                "http://files.example.com",
+                "ftp://localhost",
+                "https://user:password@files.example.com",
+                "https://files.example.com?token=value",
+                "https://files.example.com#fragment"
+        );
+
+        for (String origin : unsafeOrigins) {
+            FileServiceClient client = mock(FileServiceClient.class);
+            AuthenticationService service = new AuthenticationService(
+                    client,
+                    new FileServiceProperties(
+                            origin, USERNAME, PASSWORD, "device-1"),
+                    new MutableClock(NOW),
+                    false);
+
+            assertThatThrownBy(service::startSession)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("file-service.url is not a permitted origin");
+            verifyNoInteractions(client);
+        }
+
+        FileServiceClient loopbackClient = authenticatedClient(300);
+        AuthenticationService loopback = new AuthenticationService(
+                loopbackClient,
+                new FileServiceProperties(
+                        "http://127.0.0.1:8080", USERNAME, PASSWORD, "device-1"),
+                new MutableClock(NOW),
+                true);
+        assertThatCode(loopback::startSession).doesNotThrowAnyException();
+    }
+
+    @Test
+    void refreshExpiryBoundaryRelogsInsteadOfRefreshing() {
+        FileServiceClient client = mock(FileServiceClient.class);
+        when(client.login(new LoginRequest(USERNAME, PASSWORD)))
+                .thenReturn(tokens("access-1", "refresh-1", 40, 30))
+                .thenReturn(tokens("access-2", "refresh-2", 300, 3600));
+        when(client.currentUser(any())).thenReturn(profile());
+        AuthenticationService service = service(client, new MutableClock(NOW));
+        service.startSession();
+
+        assertThat(service.authorizationHeader()).isEqualTo("Bearer access-2");
+
+        verify(client, times(2)).login(new LoginRequest(USERNAME, PASSWORD));
+        verify(client).currentUser("Bearer access-2");
+        verify(client, times(0)).refresh(any());
+    }
+
+    @Test
+    void concurrentExpiredRefreshCallersShareOneReloginGeneration()
+            throws Exception {
+        FileServiceClient client = mock(FileServiceClient.class);
+        when(client.login(new LoginRequest(USERNAME, PASSWORD)))
+                .thenReturn(tokens("access-1", "refresh-1", 40, 30))
+                .thenReturn(tokens("access-2", "refresh-2", 300, 3600));
+        when(client.currentUser(any())).thenReturn(profile());
+        AuthenticationService service = service(client, new MutableClock(NOW));
+        service.startSession();
+        ExecutorService executor = Executors.newFixedThreadPool(8);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<AuthenticationService.AuthorizationContext>> calls =
+                new ArrayList<>();
+        try {
+            for (int index = 0; index < 8; index++) {
+                calls.add(executor.submit(() -> {
+                    start.await();
+                    return service.authorizationContext();
+                }));
+            }
+            start.countDown();
+            for (Future<AuthenticationService.AuthorizationContext> call : calls) {
+                AuthenticationService.AuthorizationContext result = call.get();
+                assertThat(result.authorizationHeader())
+                        .isEqualTo("Bearer access-2");
+                assertThat(result.generation()).isEqualTo(2);
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+
+        verify(client, times(2)).login(new LoginRequest(USERNAME, PASSWORD));
+        verify(client, times(0)).refresh(any());
+    }
+
+    @Test
+    void failedReloginPublishesNoPartialSessionOrSecrets() {
+        String access = "access-secret-value";
+        String refresh = "refresh-secret-value";
+        FileServiceClient client = mock(FileServiceClient.class);
+        when(client.login(new LoginRequest(USERNAME, PASSWORD)))
+                .thenReturn(tokens(access, refresh, 40, 30))
+                .thenThrow(new IllegalStateException(
+                        USERNAME + " " + PASSWORD + " " + access + " " + refresh));
+        when(client.currentUser("Bearer " + access)).thenReturn(profile());
+        AuthenticationService service = service(client, new MutableClock(NOW));
+        service.startSession();
+
+        Throwable failure = catchThrowable(service::authorizationContext);
+
+        assertThat(failure).isInstanceOf(IllegalStateException.class)
+                .hasMessage("Authentication login failed");
+        assertThat(failure.toString())
+                .doesNotContain(USERNAME, PASSWORD, access, refresh);
+        verify(client, times(1)).currentUser(any());
+        verify(client, times(0)).refresh(any());
+    }
+
     private AuthenticationService service(
             FileServiceClient client,
             Clock clock
@@ -172,6 +285,23 @@ class AuthenticationServiceTests {
                 accessExpiresIn,
                 3600
         );
+    }
+
+    private AuthResponse tokens(
+            String accessToken,
+            String refreshToken,
+            long accessExpiresIn,
+            long refreshExpiresIn
+    ) {
+        return new AuthResponse(
+                accessToken, refreshToken, "Bearer",
+                accessExpiresIn, refreshExpiresIn);
+    }
+
+    private UserProfileResponse profile() {
+        return new UserProfileResponse(
+                UUID.randomUUID(), "Sync Agent", "sync@example.com",
+                true, NOW, Set.of("USER"));
     }
 
     private static final class MutableClock extends Clock {
