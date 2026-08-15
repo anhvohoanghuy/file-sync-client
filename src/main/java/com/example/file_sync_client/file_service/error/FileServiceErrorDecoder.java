@@ -50,11 +50,11 @@ public final class FileServiceErrorDecoder implements ErrorDecoder {
     }
 
     private ParsedError parseKnownFields(Response response) {
-        if (response.body() == null || response.body().length() == 0) {
+        if (response.body() == null) {
             return ParsedError.EMPTY;
         }
-        long length = response.body().length();
-        if (length < 0 || length > MAX_BODY_BYTES) {
+        Integer length = response.body().length();
+        if (length != null && (length == 0 || length > MAX_BODY_BYTES)) {
             return ParsedError.EMPTY;
         }
         try (InputStream input = response.body().asInputStream()) {

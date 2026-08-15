@@ -29,6 +29,7 @@ public class AuthenticationService {
     private final Object sessionMonitor = new Object();
 
     private Session session;
+    private long generationCounter;
 
     @Autowired
     public AuthenticationService(
@@ -73,18 +74,22 @@ public class AuthenticationService {
         }
 
         synchronized (sessionMonitor) {
-            session = candidate;
+            session = candidate.withGeneration(++generationCounter);
         }
         return currentUser;
     }
 
     public String authorizationHeader() {
+        return authorizationContext().authorizationHeader();
+    }
+
+    public AuthorizationContext authorizationContext() {
         Session snapshot;
         synchronized (sessionMonitor) {
             snapshot = requireSession();
         }
         if (!requiresRefresh(snapshot)) {
-            return snapshot.authorizationHeader();
+            return snapshot.authorizationContext();
         }
         return refreshIfRequired(snapshot);
     }
@@ -92,6 +97,18 @@ public class AuthenticationService {
     public String refresh() {
         synchronized (sessionMonitor) {
             return refreshLocked(requireSession()).authorizationHeader();
+        }
+    }
+
+    public AuthorizationContext refreshAfterAuthenticationFailure(
+            long expectedGeneration
+    ) {
+        synchronized (sessionMonitor) {
+            Session active = requireSession();
+            if (active.generation() != expectedGeneration) {
+                return active.authorizationContext();
+            }
+            return refreshLocked(active).authorizationContext();
         }
     }
 
@@ -111,16 +128,16 @@ public class AuthenticationService {
         }
     }
 
-    private String refreshIfRequired(Session snapshot) {
+    private AuthorizationContext refreshIfRequired(Session snapshot) {
         synchronized (sessionMonitor) {
             Session active = requireSession();
             if (active != snapshot && !requiresRefresh(active)) {
-                return active.authorizationHeader();
+                return active.authorizationContext();
             }
             if (!requiresRefresh(active)) {
-                return active.authorizationHeader();
+                return active.authorizationContext();
             }
-            return refreshLocked(active).authorizationHeader();
+            return refreshLocked(active).authorizationContext();
         }
     }
 
@@ -132,7 +149,8 @@ public class AuthenticationService {
         } catch (RuntimeException failure) {
             throw new IllegalStateException("Authentication token refresh failed");
         }
-        Session replacement = sessionFrom(response);
+        Session replacement = sessionFrom(response)
+                .withGeneration(++generationCounter);
         session = replacement;
         return replacement;
     }
@@ -168,7 +186,8 @@ public class AuthenticationService {
                 accessToken,
                 refreshToken,
                 clock.instant().plusSeconds(response.accessExpiresIn()),
-                clock.instant().plusSeconds(response.refreshExpiresIn())
+                clock.instant().plusSeconds(response.refreshExpiresIn()),
+                0
         );
     }
 
@@ -194,19 +213,22 @@ public class AuthenticationService {
         private final String refreshToken;
         private final Instant accessExpiresAt;
         private final Instant refreshExpiresAt;
+        private final long generation;
 
         private Session(
                 String tokenType,
                 String accessToken,
                 String refreshToken,
                 Instant accessExpiresAt,
-                Instant refreshExpiresAt
+                Instant refreshExpiresAt,
+                long generation
         ) {
             this.tokenType = tokenType;
             this.accessToken = accessToken;
             this.refreshToken = refreshToken;
             this.accessExpiresAt = accessExpiresAt;
             this.refreshExpiresAt = refreshExpiresAt;
+            this.generation = generation;
         }
 
         private String authorizationHeader() {
@@ -220,5 +242,24 @@ public class AuthenticationService {
         private Instant accessExpiresAt() {
             return accessExpiresAt;
         }
+
+        private long generation() {
+            return generation;
+        }
+
+        private AuthorizationContext authorizationContext() {
+            return new AuthorizationContext(authorizationHeader(), generation);
+        }
+
+        private Session withGeneration(long replacementGeneration) {
+            return new Session(tokenType, accessToken, refreshToken,
+                    accessExpiresAt, refreshExpiresAt, replacementGeneration);
+        }
+    }
+
+    public record AuthorizationContext(
+            String authorizationHeader,
+            long generation
+    ) {
     }
 }

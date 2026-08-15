@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.example.file_sync_client.file_service.AuthenticationService;
+import feign.RetryableException;
 import java.io.IOException;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
@@ -94,6 +95,30 @@ class RemoteCallExecutorTests {
     }
 
     @Test
+    void forbiddenAuthenticationCodeMayRefreshOnce() {
+        when(authenticationService.authorizationContext())
+                .thenReturn(new AuthenticationService.AuthorizationContext(
+                        "Bearer old", 4));
+        when(authenticationService.refreshAfterAuthenticationFailure(4))
+                .thenReturn(new AuthenticationService.AuthorizationContext(
+                        "Bearer new", 5));
+        AtomicInteger calls = new AtomicInteger();
+
+        String result = executor().execute(
+                RemoteCallExecutor.OperationSafety.NON_IDEMPOTENT,
+                authorization -> {
+                    if (calls.getAndIncrement() == 0) {
+                        throw serviceFailure(403, "TOKEN_EXPIRED",
+                                ServiceApiException.FailureKind.AUTHENTICATION);
+                    }
+                    return authorization;
+                });
+
+        assertThat(result).isEqualTo("Bearer new");
+        assertThat(calls).hasValue(2);
+    }
+
+    @Test
     void retriesTransientIdempotentCallsAtMostThreeTotalAttempts() {
         when(authenticationService.authorizationContext())
                 .thenReturn(new AuthenticationService.AuthorizationContext(
@@ -137,6 +162,24 @@ class RemoteCallExecutorTests {
     }
 
     @Test
+    void retryableFeignFailureUsesTheSameIdempotentAttemptCeiling() {
+        when(authenticationService.authorizationContext())
+                .thenReturn(new AuthenticationService.AuthorizationContext(
+                        "Bearer token", 1));
+        RetryableException retryable = mock(RetryableException.class);
+        AtomicInteger calls = new AtomicInteger();
+
+        assertThatThrownBy(() -> executor().execute(
+                RemoteCallExecutor.OperationSafety.IDEMPOTENT,
+                authorization -> {
+                    calls.incrementAndGet();
+                    throw retryable;
+                })).isInstanceOf(RemoteCallExecutor.RemoteCallException.class);
+
+        assertThat(calls).hasValue(3);
+    }
+
+    @Test
     void validationNotFoundPermanentAndCleanupNeverRetry() {
         when(authenticationService.authorizationContext())
                 .thenReturn(new AuthenticationService.AuthorizationContext(
@@ -153,6 +196,27 @@ class RemoteCallExecutorTests {
                     authorization -> {
                         calls.incrementAndGet();
                         throw serviceFailure(500, "FAIL", kind);
+                    })).isInstanceOf(ServiceApiException.class);
+            assertThat(calls).hasValue(1);
+        }
+    }
+
+    @Test
+    void terminalHttpCategoriesExecuteOnceEvenInIdempotentMode() {
+        when(authenticationService.authorizationContext())
+                .thenReturn(new AuthenticationService.AuthorizationContext(
+                        "Bearer token", 1));
+        for (ServiceApiException.FailureKind kind : new ServiceApiException.FailureKind[]{
+                ServiceApiException.FailureKind.VALIDATION_OR_CONFLICT,
+                ServiceApiException.FailureKind.NOT_FOUND,
+                ServiceApiException.FailureKind.PERMANENT
+        }) {
+            AtomicInteger calls = new AtomicInteger();
+            assertThatThrownBy(() -> executor().execute(
+                    RemoteCallExecutor.OperationSafety.IDEMPOTENT,
+                    authorization -> {
+                        calls.incrementAndGet();
+                        throw serviceFailure(400, "FAIL", kind);
                     })).isInstanceOf(ServiceApiException.class);
             assertThat(calls).hasValue(1);
         }

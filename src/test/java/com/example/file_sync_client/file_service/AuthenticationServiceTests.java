@@ -112,6 +112,26 @@ class AuthenticationServiceTests {
         verify(client, times(1)).logout(new RefreshTokenRequest("refresh-1"));
     }
 
+    @Test
+    void staleAuthenticationFailureReusesAlreadyAdvancedGeneration() {
+        FileServiceClient client = authenticatedClient(300);
+        when(client.refresh(new RefreshTokenRequest("refresh-1")))
+                .thenReturn(tokens("access-2", "refresh-2", 300));
+        AuthenticationService service = service(client, new MutableClock(NOW));
+        service.startSession();
+        AuthenticationService.AuthorizationContext failedRequest =
+                service.authorizationContext();
+
+        assertThat(service.refreshAfterAuthenticationFailure(
+                failedRequest.generation()).authorizationHeader())
+                .isEqualTo("Bearer access-2");
+        assertThat(service.refreshAfterAuthenticationFailure(
+                failedRequest.generation()).authorizationHeader())
+                .isEqualTo("Bearer access-2");
+
+        verify(client, times(1)).refresh(new RefreshTokenRequest("refresh-1"));
+    }
+
     private AuthenticationService service(
             FileServiceClient client,
             Clock clock
