@@ -1,6 +1,7 @@
 package com.example.file_sync_client;
 
 import com.example.file_sync_client.Dto.FileChangeMessage;
+import com.example.file_sync_client.file_service.AuthenticationService;
 import com.example.file_sync_client.file_service.FileSyncWorker;
 import com.example.file_sync_client.file_service.FileWatcherService;
 import com.example.file_sync_client.manifest.SyncRootsProperties;
@@ -22,6 +23,7 @@ public class SyncApplicationRunner implements ApplicationRunner {
     private static final Logger LOGGER =
             LogManager.getLogger(SyncApplicationRunner.class);
 
+    private final AuthenticationService authenticationService;
     private final ManifestService manifestService;
     private final SyncRootsProperties syncRootsProperties;
     private final FileWatcherService watcher;
@@ -29,11 +31,13 @@ public class SyncApplicationRunner implements ApplicationRunner {
     private final ExecutorService executor = Executors.newFixedThreadPool(2);
 
     public SyncApplicationRunner(
+            AuthenticationService authenticationService,
             ManifestService manifestService,
             SyncRootsProperties syncRootsProperties,
             FileWatcherService watcher,
             FileSyncWorker worker
     ) {
+        this.authenticationService = authenticationService;
         this.manifestService = manifestService;
         this.syncRootsProperties = syncRootsProperties;
         this.watcher = watcher;
@@ -42,6 +46,8 @@ public class SyncApplicationRunner implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) throws Exception {
+        authenticationService.startSession();
+
         List<FileChangeMessage> initialMessages =
                 manifestService.reconcileConfiguredRoots();
 
