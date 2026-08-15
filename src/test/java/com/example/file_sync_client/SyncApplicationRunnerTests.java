@@ -126,8 +126,9 @@ class SyncApplicationRunnerTests {
         FileServiceClient client = mock(FileServiceClient.class);
         AuthenticationService authenticationService =
                 mock(AuthenticationService.class);
-        when(authenticationService.authorizationHeader())
-                .thenReturn("Bearer active-token");
+        when(authenticationService.authorizationContext())
+                .thenReturn(new AuthenticationService.AuthorizationContext(
+                        "Bearer active-token", 1));
         when(client.initiate(eq("Bearer active-token"), eq("device-1"), any()))
                 .thenReturn(new UploadInitiationResponse(
                         uploadId,
