@@ -11,19 +11,23 @@ One vertical phase replaces static-token and partially invented API behavior wit
 ## Phase Details
 
 ### Phase 1: Service-Compatible Sync Client
+
 **Goal**: The background client authenticates itself and performs robust uploads strictly against the endpoints implemented by `file-sync-service`.
 **Depends on**: Nothing (first phase)
 **Requirements**: [AUTH-01, AUTH-02, AUTH-03, AUTH-04, UPLD-01, UPLD-02, UPLD-03, ERR-01, ERR-02, SYNC-01, TEST-01, TEST-02]
 **Success Criteria** (what must be TRUE):
+
   1. Client starts with configured username/password, logs in, verifies `/users/me`, and refreshes expired access without manual token replacement.
   2. File upload uses initiate/part/complete and aborts unfinished server uploads after terminal failure.
   3. Structured service failures drive bounded retry decisions and secrets never appear in logs.
   4. Local delete events never call an endpoint absent from the service contract.
   5. Contract-focused tests and the existing Maven test suite pass on Java 17.
-**Plans**: 5 plans
+
+**Plans**: 1/5 plans executed
 
 Plans:
-- [ ] 01-01-PLAN.md — Authenticate, refresh, validate identity, and logout through an in-memory session.
+
+- [x] 01-01-PLAN.md — Authenticate, refresh, validate identity, and logout through an in-memory session.
 - [ ] 01-02-PLAN.md — Gate startup on identity and coordinate authenticated shutdown cleanup before logout.
 - [ ] 01-03-PLAN.md — Decode structured failures and enforce operation-safe bounded recovery.
 - [ ] 01-04-PLAN.md — Run the authenticated multipart lifecycle with terminal abort and ambiguous-outcome guarantees.
@@ -33,4 +37,4 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Service-Compatible Sync Client | 0/5 | Not started | - |
+| 1. Service-Compatible Sync Client | 1/5 | In Progress|  |

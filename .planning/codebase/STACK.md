@@ -59,7 +59,7 @@
 **Environment:**
 - Configure the client through Spring properties and environment placeholders in `src/main/resources/application.properties`.
 - `FILE_SERVICE_URL` selects the upstream origin; the default contract origin is `http://localhost:8080` and has no servlet context path.
-- `FILE_SERVICE_AUTHORIZATION` must contain an access-token authorization value accepted by the service; it is currently static for the lifetime of the client process.
+- `FILE_SERVICE_USERNAME` and `FILE_SERVICE_PASSWORD` provide the sync-agent credentials; access and refresh tokens are acquired by `AuthenticationService` and retained only in process memory.
 - `FILE_SERVICE_DEVICE_ID` identifies the local device; upload initiation and the client-side delete request use it.
 - `LOG_FILE` and `LOG_LEVEL_ROOT` control logging in `src/main/resources/application.properties`.
 - Configure one or more `sync.roots[...]` values for `src/main/java/com/example/file_sync_client/manifest/SyncRootsProperties.java`; no root is declared in the checked-in `src/main/resources/application.properties`.

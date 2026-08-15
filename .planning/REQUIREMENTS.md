@@ -7,7 +7,7 @@
 
 ### Authentication
 
-- [ ] **AUTH-01**: Client logs in through `POST /auth/login` using externally configured credentials without logging secrets.
+- [x] **AUTH-01**: Client logs in through `POST /auth/login` using externally configured credentials without logging secrets.
 - [ ] **AUTH-02**: Client stores tokens in memory and refreshes access through `POST /auth/refresh` before expiry or after an authentication failure.
 - [ ] **AUTH-03**: Client performs best-effort `POST /auth/logout` with the active refresh token during graceful shutdown.
 - [ ] **AUTH-04**: Client validates the authenticated account through `GET /users/me` before starting file watchers.
@@ -53,7 +53,7 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| AUTH-01 | Phase 1 | Pending |
+| AUTH-01 | Phase 1 | Complete |
 | AUTH-02 | Phase 1 | Pending |
 | AUTH-03 | Phase 1 | Pending |
 | AUTH-04 | Phase 1 | Pending |
@@ -67,6 +67,7 @@
 | TEST-02 | Phase 1 | Pending |
 
 **Coverage:**
+
 - v1 requirements: 12 total
 - Mapped to phases: 12
 - Unmapped: 0
