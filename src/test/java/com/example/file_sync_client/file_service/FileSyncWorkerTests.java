@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -17,6 +18,8 @@ import com.example.file_sync_client.file_service.dto.FileStatus;
 import com.example.file_sync_client.file_service.dto.UploadInitiationResponse;
 import com.example.file_sync_client.file_service.dto.UploadPartResponse;
 import com.example.file_sync_client.file_service.dto.UploadRequest;
+import com.example.file_sync_client.file_service.error.RemoteCallExecutor;
+import com.example.file_sync_client.manifest.ManifestService;
 import com.example.file_sync_client.manifest.SyncRootsProperties;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -35,6 +38,84 @@ class FileSyncWorkerTests {
 
     @TempDir
     private Path tempDirectory;
+
+    @Test
+    void zeroByteFileIsUnsupportedWithoutRemoteCall() throws IOException {
+        Path file = Files.createFile(tempDirectory.resolve("empty.txt"));
+        FileServiceClient client = mock(FileServiceClient.class);
+        ManifestService manifestService = mock(ManifestService.class);
+        FileSyncWorker worker = worker(client, manifestService);
+
+        try {
+            worker.uploadFile(file);
+        } finally {
+            worker.stopUploadExecutor();
+        }
+
+        verify(manifestService).markUnsupported(
+                eq(file), eq("Zero-byte files are not supported by the service"));
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void lostInitiateResponseIsUnknownWithoutReplayOrAbort() throws IOException {
+        Path file = tempDirectory.resolve("ambiguous-initiate.txt");
+        Files.writeString(file, "payload");
+        FileServiceClient client = mock(FileServiceClient.class);
+        ManifestService manifestService = mock(ManifestService.class);
+        when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
+                .thenThrow(new RuntimeException(new IOException("response lost")));
+        FileSyncWorker worker = worker(client, manifestService);
+
+        try {
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                            () -> worker.uploadFile(file))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining("outcome is unknown");
+        } finally {
+            worker.stopUploadExecutor();
+        }
+
+        verify(client).initiate(eq("Bearer test"), eq("test-device"), any());
+        verify(client, never()).abort(any(), any());
+        verify(client, never()).uploadPart(any(), any(), anyInt(), any());
+        verify(client, never()).complete(any(), any(), any());
+        verify(manifestService).markUnknown(
+                eq(file), eq("Upload initiation response was lost"));
+    }
+
+    @Test
+    void lostCompleteResponseIsUnknownWithoutReplayOrAbort() throws IOException {
+        Path file = tempDirectory.resolve("ambiguous-complete.txt");
+        Files.writeString(file, "payload");
+        UUID uploadId = UUID.randomUUID();
+        FileServiceClient client = mock(FileServiceClient.class);
+        ManifestService manifestService = mock(ManifestService.class);
+        when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
+                .thenReturn(initiation(uploadId, file));
+        when(client.uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any()))
+                .thenReturn(new UploadPartResponse(
+                        uploadId, 1, "etag", FileStatus.UPLOADING));
+        when(client.complete(eq("Bearer test"), eq(uploadId), any()))
+                .thenThrow(new RuntimeException(new IOException("response lost")));
+        FileSyncWorker worker = worker(client, manifestService);
+
+        try {
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                            () -> worker.uploadFile(file))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining("outcome is unknown");
+        } finally {
+            worker.stopUploadExecutor();
+        }
+
+        verify(client).initiate(eq("Bearer test"), eq("test-device"), any());
+        verify(client).uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any());
+        verify(client).complete(eq("Bearer test"), eq(uploadId), any());
+        verify(client, never()).abort(any(), any());
+        verify(manifestService).markUnknown(
+                eq(file), eq("Upload completion response was lost"));
+    }
 
     @Test
     void splitsFileIntoPartsNoLargerThanTwentyMebibytes() throws IOException {
@@ -226,7 +307,36 @@ class FileSyncWorkerTests {
     private AuthenticationService authenticationService() {
         AuthenticationService service = mock(AuthenticationService.class);
         when(service.authorizationHeader()).thenReturn("Bearer test");
+        when(service.authorizationContext()).thenReturn(
+                new AuthenticationService.AuthorizationContext("Bearer test", 1));
         return service;
+    }
+
+    private FileSyncWorker worker(
+            FileServiceClient client,
+            ManifestService manifestService
+    ) {
+        AuthenticationService authenticationService = authenticationService();
+        return new FileSyncWorker(
+                new ArrayBlockingQueue<>(1),
+                client,
+                authenticationService,
+                new RemoteCallExecutor(authenticationService),
+                new FileServiceProperties("user", "password", "test-device"),
+                syncRootsProperties(),
+                manifestService
+        );
+    }
+
+    private UploadInitiationResponse initiation(UUID uploadId, Path file) {
+        return new UploadInitiationResponse(
+                uploadId,
+                file.getFileName().toString(),
+                "files",
+                FileStatus.INITIATED,
+                file.getFileName().toString(),
+                null
+        );
     }
 
     private SyncRootsProperties syncRootsProperties() {
