@@ -17,6 +17,7 @@ import com.example.file_sync_client.file_service.client.FileServiceClient;
 import com.example.file_sync_client.file_service.dto.CompleteUploadRequest;
 import com.example.file_sync_client.file_service.dto.FileStatus;
 import com.example.file_sync_client.file_service.dto.UploadInitiationResponse;
+import com.example.file_sync_client.file_service.dto.UploadCompletionResponse;
 import com.example.file_sync_client.file_service.dto.UploadPartResponse;
 import com.example.file_sync_client.file_service.dto.UploadRequest;
 import com.example.file_sync_client.file_service.error.RemoteCallExecutor;
@@ -171,8 +172,19 @@ class FileSyncWorkerTests {
                         "etag",
                         FileStatus.UPLOADING
                 ));
+        UploadInitiationResponse initiation = new UploadInitiationResponse(
+                uploadId, "object/initiated", "files", FileStatus.INITIATED,
+                "server/hello.txt", "adjusted");
+        UploadCompletionResponse completion = new UploadCompletionResponse(
+                uploadId, "object/completed", 5L, "sha256:server",
+                FileStatus.COMPLETED);
+        when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
+                .thenReturn(initiation);
+        when(client.complete(eq("Bearer test"), eq(uploadId), any()))
+                .thenReturn(completion);
+        ManifestService manifestService = mock(ManifestService.class);
         FileSyncWorker worker = worker(
-                client, authenticationService, mock(ManifestService.class));
+                client, authenticationService, manifestService);
 
         try {
             worker.uploadFile(file);
@@ -203,6 +215,8 @@ class FileSyncWorkerTests {
                 )
         );
         verify(authenticationService, times(3)).authorizationContext();
+        verify(manifestService).markUploadInitiated(file, initiation);
+        verify(manifestService).markUploadCompleted(file, completion);
     }
 
     @Test
@@ -252,7 +266,8 @@ class FileSyncWorkerTests {
         when(client.uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any()))
                 .thenThrow(serviceFailure(
                         400, FailureKind.VALIDATION_OR_CONFLICT));
-        FileSyncWorker worker = worker(client, mock(ManifestService.class));
+        ManifestService manifestService = mock(ManifestService.class);
+        FileSyncWorker worker = worker(client, manifestService);
 
         try {
             assertThatThrownBy(() -> worker.uploadFile(file))
@@ -265,6 +280,7 @@ class FileSyncWorkerTests {
         verify(client).uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any());
         verify(client).abort("Bearer test", uploadId);
         verify(client, never()).complete(any(), any(), any());
+        verify(manifestService).markUploadFailed(eq(file), any());
     }
 
     @Test
