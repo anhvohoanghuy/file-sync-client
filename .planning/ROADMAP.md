@@ -20,13 +20,17 @@ One vertical phase replaces static-token and partially invented API behavior wit
   3. Structured service failures drive bounded retry decisions and secrets never appear in logs.
   4. Local delete events never call an endpoint absent from the service contract.
   5. Contract-focused tests and the existing Maven test suite pass on Java 17.
-**Plans**: TBD
+**Plans**: 5 plans
 
 Plans:
-- [ ] 01-01: Authentication, identity, upload lifecycle, error handling, and contract verification.
+- [ ] 01-01-PLAN.md — Authenticate, refresh, validate identity, and logout through an in-memory session.
+- [ ] 01-02-PLAN.md — Gate startup on identity and coordinate authenticated shutdown cleanup before logout.
+- [ ] 01-03-PLAN.md — Decode structured failures and enforce operation-safe bounded recovery.
+- [ ] 01-04-PLAN.md — Run the authenticated multipart lifecycle with terminal abort and ambiguous-outcome guarantees.
+- [ ] 01-05-PLAN.md — Persist upload outcomes, remove unsupported deletion traffic, and verify the full suite.
 
 ## Progress
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Service-Compatible Sync Client | 0/1 | Not started | - |
+| 1. Service-Compatible Sync Client | 0/5 | Not started | - |
