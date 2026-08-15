@@ -13,6 +13,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.example.file_sync_client.config.FileServiceProperties;
+import com.example.file_sync_client.Dto.FileChangeMessage;
+import com.example.file_sync_client.Dto.FileChangeType;
 import com.example.file_sync_client.file_service.client.FileServiceClient;
 import com.example.file_sync_client.file_service.dto.CompleteUploadRequest;
 import com.example.file_sync_client.file_service.dto.FileStatus;
@@ -424,43 +426,22 @@ class FileSyncWorkerTests {
     }
 
     @Test
-    void deletesRemoteFileUsingRelativePath() throws IOException {
+    void deleteEventProducesNoRemoteTraffic() {
         Path deletedFile = tempDirectory.resolve("documents/deleted.txt");
         FileServiceClient client = mock(FileServiceClient.class);
-        AuthenticationService authenticationService = authenticationService();
-        when(client.delete("Bearer test", "test-device",
-                "documents/deleted.txt"))
-                .thenReturn(ResponseEntity.noContent().build());
         FileSyncWorker worker = worker(
-                client, authenticationService, mock(ManifestService.class));
+                client, mock(ManifestService.class));
 
-        worker.deleteRemoteFile(deletedFile);
+        worker.process(new FileChangeMessage(FileChangeType.DELETE, deletedFile));
 
-        verify(client).delete(
-                "Bearer test", "test-device", "documents/deleted.txt");
-        verify(authenticationService).authorizationHeader();
+        verifyNoInteractions(client);
+        worker.stopUploadExecutor();
     }
 
     @Test
-    void retriesDeleteThreeTimesBeforeReportingFailure() {
-        Path deletedFile = tempDirectory.resolve("documents/failed.txt");
-        FileServiceClient client = mock(FileServiceClient.class);
-        AuthenticationService authenticationService = authenticationService();
-        when(client.delete("Bearer test", "test-device",
-                "documents/failed.txt"))
-                .thenThrow(new IllegalStateException("network error"));
-        FileSyncWorker worker = worker(
-                client, authenticationService, mock(ManifestService.class));
-
-        org.assertj.core.api.Assertions.assertThatThrownBy(
-                        () -> worker.deleteRemoteFile(deletedFile))
-                .isInstanceOf(IOException.class)
-                .hasMessageContaining("after 3 attempts");
-
-        verify(client, times(FileSyncWorker.MAX_DELETE_ATTEMPTS)).delete(
-                "Bearer test", "test-device", "documents/failed.txt");
-        verify(authenticationService, times(FileSyncWorker.MAX_DELETE_ATTEMPTS))
-                .authorizationHeader();
+    void fileServiceClientDeclaresNoDeleteOperation() {
+        assertThat(List.of(FileServiceClient.class.getMethods()))
+                .noneMatch(method -> method.getName().equals("delete"));
     }
 
     private AuthenticationService authenticationService() {

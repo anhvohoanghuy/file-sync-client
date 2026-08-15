@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.example.file_sync_client.entity.SyncEntry;
+import com.example.file_sync_client.Dto.FileChangeType;
 import com.example.file_sync_client.entity.SyncEntryType;
 import com.example.file_sync_client.entity.SyncRoot;
 import com.example.file_sync_client.entity.SyncStatus;
@@ -144,5 +145,16 @@ class ManifestServiceTests {
                         FileStatus.INITIATED, "file.txt", null)))
                 .isInstanceOf(IllegalStateException.class);
         verify(entryRepository, never()).save(any());
+    }
+
+    @Test
+    void repeatedDeleteEventsRetainPendingDeleteState() throws Exception {
+        Path path = tempDirectory.resolve("documents/file.txt");
+
+        manifestService.handleFilesystemEvent(FileChangeType.DELETE, path);
+        manifestService.handleFilesystemEvent(FileChangeType.DELETE, path);
+
+        assertThat(entry.getSyncStatus()).isEqualTo(SyncStatus.PENDING_DELETE);
+        verify(entryRepository, times(2)).save(entry);
     }
 }

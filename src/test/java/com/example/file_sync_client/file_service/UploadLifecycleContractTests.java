@@ -25,6 +25,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.web.bind.annotation.DeleteMapping;
 
 @SpringBootTest
 class UploadLifecycleContractTests {
@@ -93,6 +94,15 @@ class UploadLifecycleContractTests {
         assertThat(body(REQUESTS.get(2))).isEqualTo(
                 "{\"partNumbers\":[1],\"expectedChecksum\":\"sha256:abc\"}");
         assertThat(REQUESTS.get(3).body()).isEmpty();
+        assertThat(REQUESTS).noneMatch(request ->
+                "DELETE".equals(request.method()));
+    }
+
+    @Test
+    void clientContractContainsNoDeleteMapping() {
+        assertThat(List.of(FileServiceClient.class.getMethods()))
+                .noneMatch(method -> method.isAnnotationPresent(
+                        DeleteMapping.class));
     }
 
     @AfterAll
