@@ -168,7 +168,7 @@ None beyond the credentials and device ID established in Plan 01-01.
 
 ## Next Phase Readiness
 
-- Plan 01-05 can persist provider success metadata and definite failure states on top of the now-safe lifecycle.
+- Plan 01-05 can persist provider success metadata and definite error states on top of the now-safe lifecycle.
 - Unsupported remote deletion remains isolated for removal and explicit pending state handling in Plan 01-05.
 
 ## Self-Check: PASSED
