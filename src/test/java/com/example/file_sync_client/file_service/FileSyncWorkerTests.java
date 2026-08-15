@@ -555,7 +555,7 @@ class FileSyncWorkerTests {
             return ResponseEntity.noContent().build();
         });
         RejectAfterFirstExecutor rejectingExecutor =
-                new RejectAfterFirstExecutor(rejection, true);
+                new RejectAfterFirstExecutor(rejection, true, partStarted);
         FileSyncWorker worker = worker(
                 client, mock(ManifestService.class), rejectingExecutor);
         Thread caller = new Thread(() -> {
@@ -1015,15 +1015,18 @@ class FileSyncWorkerTests {
         private final ExecutorService delegate = Executors.newSingleThreadExecutor();
         private final RejectedExecutionException rejection;
         private final boolean interruptOnReject;
+        private final CountDownLatch acceptedPartStarted;
         private final AtomicInteger submissions = new AtomicInteger();
         private final CountDownLatch rejectionObserved = new CountDownLatch(1);
 
         private RejectAfterFirstExecutor(
                 RejectedExecutionException rejection,
-                boolean interruptOnReject
+                boolean interruptOnReject,
+                CountDownLatch acceptedPartStarted
         ) {
             this.rejection = rejection;
             this.interruptOnReject = interruptOnReject;
+            this.acceptedPartStarted = acceptedPartStarted;
         }
 
         @Override
@@ -1032,7 +1035,17 @@ class FileSyncWorkerTests {
                 delegate.execute(command);
                 return;
             }
+            boolean interrupted = false;
+            while (acceptedPartStarted.getCount() > 0) {
+                try {
+                    acceptedPartStarted.await();
+                } catch (InterruptedException exception) {
+                    interrupted = true;
+                }
+            }
             if (interruptOnReject) {
+                Thread.currentThread().interrupt();
+            } else if (interrupted) {
                 Thread.currentThread().interrupt();
             }
             rejectionObserved.countDown();

@@ -302,26 +302,33 @@ public class FileSyncWorker implements Runnable {
             UUID fileUploadId,
             List<byte[]> parts
     ) throws InterruptedException, ExecutionException {
-        List<PartSubmission> uploads = new ArrayList<>(parts.size());
         PartSettlement settlement = new PartSettlement(parts.size());
+        List<PartSubmission> uploads = new ArrayList<>(parts.size());
+        for (int index = 0; index < parts.size(); index++) {
+            uploads.add(new PartSubmission(settlement));
+        }
         for (int index = 0; index < parts.size(); index++) {
             int partNumber = index + 1;
             byte[] data = parts.get(index);
-            PartSubmission submission = new PartSubmission(settlement);
-            uploads.add(submission);
-            Future<Integer> future = uploadExecutor.submit(() -> {
-                if (!submission.start()) {
-                    throw new InterruptedException(
-                            "Upload part was cancelled before start");
-                }
-                try {
-                    return uploadPart(
-                            fileUploadId, partNumber, data, settlement);
-                } finally {
-                    submission.settleStarted();
-                }
-            });
-            submission.attach(future);
+            PartSubmission submission = uploads.get(index);
+            try {
+                Future<Integer> future = uploadExecutor.submit(() -> {
+                    if (!submission.start()) {
+                        throw new InterruptedException(
+                                "Upload part was cancelled before start");
+                    }
+                    try {
+                        return uploadPart(
+                                fileUploadId, partNumber, data, settlement);
+                    } finally {
+                        submission.settleStarted();
+                    }
+                });
+                submission.attach(future);
+            } catch (RuntimeException submissionFailure) {
+                cancelAndAwait(uploads, settlement);
+                throw submissionFailure;
+            }
         }
 
         try {
@@ -331,11 +338,18 @@ public class FileSyncWorker implements Runnable {
             }
             return uploadedPartNumbers;
         } catch (InterruptedException | ExecutionException exception) {
-            settlement.cancelNewAttempts();
-            uploads.forEach(PartSubmission::cancel);
-            settlement.awaitAllUninterruptibly();
+            cancelAndAwait(uploads, settlement);
             throw exception;
         }
+    }
+
+    private void cancelAndAwait(
+            List<PartSubmission> uploads,
+            PartSettlement settlement
+    ) {
+        settlement.cancelNewAttempts();
+        uploads.forEach(PartSubmission::cancel);
+        settlement.awaitAllUninterruptibly();
     }
 
     private int uploadPart(
