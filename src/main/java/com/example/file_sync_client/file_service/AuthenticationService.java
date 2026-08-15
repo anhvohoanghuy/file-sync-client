@@ -9,10 +9,14 @@ import com.example.file_sync_client.file_service.dto.AuthContracts.UserProfileRe
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.net.URI;
+import java.util.Locale;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 
 /** Owns the process-local authenticated session for the sync client. */
 @Service
@@ -26,6 +30,7 @@ public class AuthenticationService {
     private final FileServiceClient fileServiceClient;
     private final FileServiceProperties properties;
     private final Clock clock;
+    private final boolean devProfileActive;
     private final Object sessionMonitor = new Object();
 
     private Session session;
@@ -34,9 +39,11 @@ public class AuthenticationService {
     @Autowired
     public AuthenticationService(
             FileServiceClient fileServiceClient,
-            FileServiceProperties properties
+            FileServiceProperties properties,
+            Environment environment
     ) {
-        this(fileServiceClient, properties, Clock.systemUTC());
+        this(fileServiceClient, properties, Clock.systemUTC(),
+                environment.acceptsProfiles(Profiles.of("dev")));
     }
 
     AuthenticationService(
@@ -44,12 +51,32 @@ public class AuthenticationService {
             FileServiceProperties properties,
             Clock clock
     ) {
+        this(fileServiceClient, properties, clock, false);
+    }
+
+    AuthenticationService(
+            FileServiceClient fileServiceClient,
+            FileServiceProperties properties,
+            Clock clock,
+            boolean devProfileActive
+    ) {
         this.fileServiceClient = fileServiceClient;
         this.properties = properties;
         this.clock = clock;
+        this.devProfileActive = devProfileActive;
     }
 
     public UserProfileResponse startSession() {
+        AuthenticatedCandidate authenticated = authenticateCandidate();
+        synchronized (sessionMonitor) {
+            session = authenticated.session()
+                    .withGeneration(++generationCounter);
+        }
+        return authenticated.currentUser();
+    }
+
+    private AuthenticatedCandidate authenticateCandidate() {
+        validateServiceOrigin();
         String username = requireCredential(properties.username(), "username");
         String password = requireCredential(properties.password(), "password");
 
@@ -73,10 +100,7 @@ public class AuthenticationService {
                     "Authenticated identity validation returned no user");
         }
 
-        synchronized (sessionMonitor) {
-            session = candidate.withGeneration(++generationCounter);
-        }
-        return currentUser;
+        return new AuthenticatedCandidate(candidate, currentUser);
     }
 
     public String authorizationHeader() {
@@ -96,7 +120,8 @@ public class AuthenticationService {
 
     public String refresh() {
         synchronized (sessionMonitor) {
-            return refreshLocked(requireSession()).authorizationHeader();
+            return refreshOrReloginLocked(requireSession())
+                    .authorizationHeader();
         }
     }
 
@@ -108,7 +133,7 @@ public class AuthenticationService {
             if (active.generation() != expectedGeneration) {
                 return active.authorizationContext();
             }
-            return refreshLocked(active).authorizationContext();
+            return refreshOrReloginLocked(active).authorizationContext();
         }
     }
 
@@ -137,8 +162,21 @@ public class AuthenticationService {
             if (!requiresRefresh(active)) {
                 return active.authorizationContext();
             }
-            return refreshLocked(active).authorizationContext();
+            return refreshOrReloginLocked(active).authorizationContext();
         }
+    }
+
+    private Session refreshOrReloginLocked(Session active) {
+        return refreshTokenIsValid(active)
+                ? refreshLocked(active) : reloginLocked();
+    }
+
+    private Session reloginLocked() {
+        AuthenticatedCandidate authenticated = authenticateCandidate();
+        Session replacement = authenticated.session()
+                .withGeneration(++generationCounter);
+        session = replacement;
+        return replacement;
     }
 
     private Session refreshLocked(Session active) {
@@ -158,6 +196,44 @@ public class AuthenticationService {
     private boolean requiresRefresh(Session candidate) {
         Instant refreshAt = clock.instant().plus(REFRESH_SKEW);
         return !refreshAt.isBefore(candidate.accessExpiresAt());
+    }
+
+    private boolean refreshTokenIsValid(Session candidate) {
+        Instant refreshAt = clock.instant().plus(REFRESH_SKEW);
+        return refreshAt.isBefore(candidate.refreshExpiresAt());
+    }
+
+    private void validateServiceOrigin() {
+        URI origin = properties.url();
+        String scheme = origin.getScheme();
+        String host = origin.getHost();
+        String path = origin.getPath();
+        boolean structuralOrigin = !origin.isOpaque()
+                && host != null
+                && origin.getUserInfo() == null
+                && origin.getQuery() == null
+                && origin.getFragment() == null
+                && (path == null || path.isBlank() || "/".equals(path));
+        boolean https = structuralOrigin
+                && "https".equalsIgnoreCase(scheme);
+        boolean loopbackHttp = structuralOrigin
+                && "http".equalsIgnoreCase(scheme)
+                && devProfileActive
+                && isExactLoopback(host);
+        if (!https && !loopbackHttp) {
+            throw new IllegalStateException(
+                    "file-service.url is not a permitted origin");
+        }
+    }
+
+    private boolean isExactLoopback(String host) {
+        String normalized = host.toLowerCase(Locale.ROOT);
+        if (normalized.startsWith("[") && normalized.endsWith("]")) {
+            normalized = normalized.substring(1, normalized.length() - 1);
+        }
+        return normalized.equals("localhost")
+                || normalized.equals("127.0.0.1")
+                || normalized.equals("::1");
     }
 
     private Session requireSession() {
@@ -243,6 +319,10 @@ public class AuthenticationService {
             return accessExpiresAt;
         }
 
+        private Instant refreshExpiresAt() {
+            return refreshExpiresAt;
+        }
+
         private long generation() {
             return generation;
         }
@@ -260,6 +340,12 @@ public class AuthenticationService {
     public record AuthorizationContext(
             String authorizationHeader,
             long generation
+    ) {
+    }
+
+    private record AuthenticatedCandidate(
+            Session session,
+            UserProfileResponse currentUser
     ) {
     }
 }

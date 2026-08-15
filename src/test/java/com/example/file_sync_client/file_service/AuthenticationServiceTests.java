@@ -173,7 +173,7 @@ class AuthenticationServiceTests {
     void refreshExpiryBoundaryRelogsInsteadOfRefreshing() {
         FileServiceClient client = mock(FileServiceClient.class);
         when(client.login(new LoginRequest(USERNAME, PASSWORD)))
-                .thenReturn(tokens("access-1", "refresh-1", 40, 30))
+                .thenReturn(tokens("access-1", "refresh-1", 30, 30))
                 .thenReturn(tokens("access-2", "refresh-2", 300, 3600));
         when(client.currentUser(any())).thenReturn(profile());
         AuthenticationService service = service(client, new MutableClock(NOW));
@@ -191,7 +191,7 @@ class AuthenticationServiceTests {
             throws Exception {
         FileServiceClient client = mock(FileServiceClient.class);
         when(client.login(new LoginRequest(USERNAME, PASSWORD)))
-                .thenReturn(tokens("access-1", "refresh-1", 40, 30))
+                .thenReturn(tokens("access-1", "refresh-1", 30, 30))
                 .thenReturn(tokens("access-2", "refresh-2", 300, 3600));
         when(client.currentUser(any())).thenReturn(profile());
         AuthenticationService service = service(client, new MutableClock(NOW));
@@ -228,7 +228,7 @@ class AuthenticationServiceTests {
         String refresh = "refresh-secret-value";
         FileServiceClient client = mock(FileServiceClient.class);
         when(client.login(new LoginRequest(USERNAME, PASSWORD)))
-                .thenReturn(tokens(access, refresh, 40, 30))
+                .thenReturn(tokens(access, refresh, 30, 30))
                 .thenThrow(new IllegalStateException(
                         USERNAME + " " + PASSWORD + " " + access + " " + refresh));
         when(client.currentUser("Bearer " + access)).thenReturn(profile());
