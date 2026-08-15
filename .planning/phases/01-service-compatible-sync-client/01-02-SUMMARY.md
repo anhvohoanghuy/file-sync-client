@@ -166,7 +166,7 @@ Provide `FILE_SERVICE_USERNAME` and `FILE_SERVICE_PASSWORD` at runtime as establ
 
 ## Next Phase Readiness
 
-- Plan 01-03 can layer structured API failures and bounded authentication recovery onto the now explicit runtime lifecycle.
+- Plan 01-03 can layer structured API errors and bounded authentication recovery onto the now explicit runtime lifecycle.
 - Plan 01-04 can rely on logout occurring only after the runner's bounded in-flight cleanup window.
 
 ## Self-Check: PASSED
