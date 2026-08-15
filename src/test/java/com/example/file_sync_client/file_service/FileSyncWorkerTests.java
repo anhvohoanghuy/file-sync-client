@@ -304,6 +304,44 @@ class FileSyncWorkerTests {
     }
 
     @Test
+    void stableSourceUploadsOnlyAcceptedSnapshot() throws IOException {
+        Path file = tempDirectory.resolve("source.txt");
+        Files.writeString(file, "source-bytes-must-not-be-read");
+        byte[] accepted = "accepted-snapshot".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        UUID uploadId = UUID.randomUUID();
+        FileServiceClient client = mock(FileServiceClient.class);
+        ManifestService manifestService = mock(ManifestService.class);
+        RootConfinedSnapshotService snapshotService =
+                mock(RootConfinedSnapshotService.class);
+        when(snapshotService.capture(file)).thenReturn(
+                new RootConfinedSnapshotService.ImmutableUploadSnapshot(
+                        "logical.txt", "nested", "text/plain", accepted.length,
+                        "sha256:accepted", List.of(accepted)));
+        when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
+                .thenReturn(initiation(uploadId, file));
+        when(client.uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any()))
+                .thenReturn(new UploadPartResponse(
+                        uploadId, 1, "etag", FileStatus.UPLOADING));
+        when(client.complete(eq("Bearer test"), eq(uploadId), any()))
+                .thenReturn(new UploadCompletionResponse(
+                        uploadId, "object", accepted.length, "sha256:accepted",
+                        FileStatus.COMPLETED));
+        FileSyncWorker worker = worker(client, manifestService, snapshotService);
+
+        try {
+            worker.uploadFile(file);
+        } finally {
+            worker.stopUploadExecutor();
+        }
+
+        ArgumentCaptor<UploadRequest> request = ArgumentCaptor.forClass(UploadRequest.class);
+        verify(client).initiate(eq("Bearer test"), eq("test-device"), request.capture());
+        assertThat(request.getValue().fileName()).isEqualTo("logical.txt");
+        assertThat(request.getValue().relativePath()).isEqualTo("nested");
+        verify(client).uploadPart("Bearer test", uploadId, 1, accepted);
+    }
+
+    @Test
     void abortWaitsForAllPartTasksToSettle() throws Exception {
         Path file = tempDirectory.resolve("multipart.bin");
         try (OutputStream output = Files.newOutputStream(file)) {
@@ -672,6 +710,19 @@ class FileSyncWorkerTests {
     ) {
         AuthenticationService authenticationService = authenticationService();
         return worker(client, authenticationService, manifestService);
+    }
+
+    private FileSyncWorker worker(
+            FileServiceClient client,
+            ManifestService manifestService,
+            RootConfinedSnapshotService snapshotService
+    ) {
+        AuthenticationService authenticationService = authenticationService();
+        return new FileSyncWorker(
+                new ArrayBlockingQueue<>(1), client, authenticationService,
+                new RemoteCallExecutor(authenticationService),
+                new FileServiceProperties("user", "password", "test-device"),
+                syncRootsProperties(), manifestService, snapshotService);
     }
 
     private FileSyncWorker worker(
