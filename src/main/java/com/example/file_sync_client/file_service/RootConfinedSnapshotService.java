@@ -11,11 +11,17 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryFlag;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
@@ -164,6 +170,21 @@ public class RootConfinedSnapshotService {
                         PosixFilePermission.OWNER_READ,
                         PosixFilePermission.OWNER_WRITE,
                         PosixFilePermission.OWNER_EXECUTE));
+            } else {
+                AclFileAttributeView acl = Files.getFileAttributeView(
+                        directory, AclFileAttributeView.class);
+                if (acl == null) {
+                    throw new IOException(
+                            "Filesystem cannot create owner-only staging");
+                }
+                AclEntry ownerOnly = AclEntry.newBuilder()
+                        .setType(AclEntryType.ALLOW)
+                        .setPrincipal(acl.getOwner())
+                        .setPermissions(EnumSet.allOf(AclEntryPermission.class))
+                        .setFlags(AclEntryFlag.DIRECTORY_INHERIT,
+                                AclEntryFlag.FILE_INHERIT)
+                        .build();
+                acl.setAcl(List.of(ownerOnly));
             }
             return directory;
         } catch (IOException | RuntimeException exception) {
