@@ -15,6 +15,7 @@ import lombok.Getter;
 import lombok.Setter;
 
 import java.time.Instant;
+import java.util.UUID;
 
 @Entity
 @Table(name = "sync_entries", uniqueConstraints =
@@ -56,6 +57,21 @@ public class SyncEntry {
     @Column(name = "last_synced_at")
     private Instant lastSyncedAt;
 
+    @Column(name = "file_upload_id")
+    private UUID fileUploadId;
+
+    @Column(name = "remote_object_key")
+    private String remoteObjectKey;
+
+    @Column(name = "remote_relative_path")
+    private String remoteRelativePath;
+
+    @Column(name = "remote_status")
+    private String remoteStatus;
+
+    @Column(name = "remote_warning")
+    private String remoteWarning;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -91,6 +107,11 @@ public class SyncEntry {
         if (entryType == SyncEntryType.FILE) {
             this.contentHash = null;
             this.lastSyncedAt = null;
+            this.fileUploadId = null;
+            this.remoteObjectKey = null;
+            this.remoteRelativePath = null;
+            this.remoteStatus = null;
+            this.remoteWarning = null;
             this.syncStatus = SyncStatus.PENDING;
         } else {
             this.syncStatus = SyncStatus.SYNCED;
@@ -113,6 +134,38 @@ public class SyncEntry {
 
     public void markFailed(Instant now) {
         this.syncStatus = SyncStatus.FAILED;
+        this.updatedAt = now;
+    }
+
+    public void markUploadInitiated(
+            UUID fileUploadId,
+            String objectKey,
+            String relativePath,
+            String status,
+            String warning,
+            Instant now
+    ) {
+        this.fileUploadId = fileUploadId;
+        this.remoteObjectKey = objectKey;
+        this.remoteRelativePath = relativePath;
+        this.remoteStatus = status;
+        this.remoteWarning = warning;
+        this.updatedAt = now;
+    }
+
+    public void markUploadCompleted(
+            UUID fileUploadId,
+            String objectKey,
+            String checksum,
+            String status,
+            Instant now
+    ) {
+        this.fileUploadId = fileUploadId;
+        this.remoteObjectKey = objectKey;
+        this.contentHash = checksum;
+        this.remoteStatus = status;
+        this.lastSyncedAt = now;
+        this.syncStatus = SyncStatus.SYNCED;
         this.updatedAt = now;
     }
 }

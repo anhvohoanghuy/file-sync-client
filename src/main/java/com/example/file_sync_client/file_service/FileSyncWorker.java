@@ -4,6 +4,7 @@ import com.example.file_sync_client.Dto.FileChangeMessage;
 import com.example.file_sync_client.config.FileServiceProperties;
 import com.example.file_sync_client.file_service.client.FileServiceClient;
 import com.example.file_sync_client.file_service.dto.CompleteUploadRequest;
+import com.example.file_sync_client.file_service.dto.UploadCompletionResponse;
 import com.example.file_sync_client.file_service.dto.UploadInitiationResponse;
 import com.example.file_sync_client.file_service.dto.UploadPartResponse;
 import com.example.file_sync_client.file_service.dto.UploadRequest;
@@ -25,6 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -137,9 +139,10 @@ public class FileSyncWorker implements Runnable {
         }
         CopyOnWriteArrayList<byte[]> parts = splitFile(path);
         String checksum = checksum(parts);
-        UUID fileUploadId;
+        UploadInitiationResponse initiation;
         try {
-            fileUploadId = initiateFileUpload(path, checksum);
+            initiation = initiateFileUpload(path, checksum);
+            requireManifestService().markUploadInitiated(path, initiation);
         } catch (RemoteCallException exception) {
             if (exception.outcome() == Outcome.UNKNOWN) {
                 requireManifestService().markUnknown(
@@ -148,14 +151,19 @@ public class FileSyncWorker implements Runnable {
                         "Upload initiation outcome is unknown: " + path,
                         exception);
             }
+            requireManifestService().markUploadFailed(path, Instant.now());
             throw new IOException("Cannot initiate file upload: " + path,
                     exception);
+        } catch (IOException | RuntimeException exception) {
+            requireManifestService().markUploadFailed(path, Instant.now());
+            throw exception;
         }
+        UUID fileUploadId = initiation.fileUploadId();
 
         try {
             List<Integer> uploadedPartNumbers = uploadParts(fileUploadId, parts);
             try {
-                remoteCallExecutor.execute(
+                UploadCompletionResponse completion = remoteCallExecutor.execute(
                         OperationSafety.NON_IDEMPOTENT,
                         authorization -> fileServiceClient.complete(
                                 authorization,
@@ -163,6 +171,7 @@ public class FileSyncWorker implements Runnable {
                                 new CompleteUploadRequest(
                                         uploadedPartNumbers, checksum))
                 );
+                requireManifestService().markUploadCompleted(path, completion);
             } catch (RemoteCallException exception) {
                 if (exception.outcome() == Outcome.UNKNOWN) {
                     requireManifestService().markUnknown(
@@ -178,9 +187,11 @@ public class FileSyncWorker implements Runnable {
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             abortQuietly(fileUploadId);
+            requireManifestService().markUploadFailed(path, Instant.now());
             throw new IOException("Upload was interrupted: " + path, exception);
         } catch (ExecutionException | RuntimeException exception) {
             abortQuietly(fileUploadId);
+            requireManifestService().markUploadFailed(path, Instant.now());
             Throwable cause = exception instanceof ExecutionException
                     && exception.getCause() != null
                     ? exception.getCause() : exception;
@@ -188,7 +199,7 @@ public class FileSyncWorker implements Runnable {
         }
     }
 
-    private UUID initiateFileUpload(Path path, String checksum)
+    private UploadInitiationResponse initiateFileUpload(Path path, String checksum)
             throws IOException {
         String contentType = Files.probeContentType(path);
         if (contentType == null) {
@@ -215,10 +226,10 @@ public class FileSyncWorker implements Runnable {
                             fileServiceProperties.deviceId(),
                             request)
             );
-            return Objects.requireNonNull(
-                    initiation.fileUploadId(),
+            Objects.requireNonNull(initiation.fileUploadId(),
                     "The initiate response did not contain fileUploadId"
             );
+            return initiation;
         } catch (RemoteCallException exception) {
             throw exception;
         } catch (RuntimeException exception) {

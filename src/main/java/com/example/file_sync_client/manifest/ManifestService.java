@@ -6,6 +6,8 @@ import com.example.file_sync_client.entity.SyncEntry;
 import com.example.file_sync_client.entity.SyncEntryType;
 import com.example.file_sync_client.entity.SyncRoot;
 import com.example.file_sync_client.entity.SyncStatus;
+import com.example.file_sync_client.file_service.dto.UploadCompletionResponse;
+import com.example.file_sync_client.file_service.dto.UploadInitiationResponse;
 import com.example.file_sync_client.repo.SyncEntryRepository;
 import com.example.file_sync_client.repo.SyncRootRepository;
 import org.springframework.stereotype.Service;
@@ -124,19 +126,64 @@ public class ManifestService {
         markStatus(path, SyncStatus.UNKNOWN);
     }
 
+    @Transactional
+    public void markUploadInitiated(
+            Path path,
+            UploadInitiationResponse response
+    ) {
+        SyncEntry entry = requireEntry(path);
+        entry.markUploadInitiated(
+                response.fileUploadId(),
+                response.objectKey(),
+                response.relativePath(),
+                response.status() == null ? null : response.status().name(),
+                response.warning(),
+                Instant.now()
+        );
+        entryRepository.save(entry);
+    }
+
+    @Transactional
+    public void markUploadCompleted(
+            Path path,
+            UploadCompletionResponse response
+    ) {
+        SyncEntry entry = requireEntry(path);
+        Instant now = Instant.now();
+        entry.markUploadCompleted(
+                response.fileUploadId(),
+                response.objectKey(),
+                response.checksum(),
+                response.status() == null ? null : response.status().name(),
+                now
+        );
+        entryRepository.save(entry);
+    }
+
+    @Transactional
+    public void markUploadFailed(Path path, Instant failedAt) {
+        SyncEntry entry = requireEntry(path);
+        entry.markFailed(failedAt);
+        entryRepository.save(entry);
+    }
+
     private void markStatus(Path path, SyncStatus status) {
+        SyncEntry entry = requireEntry(path);
+        entry.setSyncStatus(status);
+        entry.setUpdatedAt(Instant.now());
+        entryRepository.save(entry);
+    }
+
+    private SyncEntry requireEntry(Path path) {
         SyncRoot root = findRootFor(path).orElseThrow(() ->
                 new IllegalStateException(
                         "No manifest root contains path: " + path));
         String relativePath = relativePath(
                 Path.of(root.getAbsolutePath()), path);
-        SyncEntry entry = entryRepository
+        return entryRepository
                 .findByRootIdAndRelativePath(root.getId(), relativePath)
                 .orElseThrow(() -> new IllegalStateException(
                         "No manifest entry exists for path: " + path));
-        entry.setSyncStatus(status);
-        entry.setUpdatedAt(Instant.now());
-        entryRepository.save(entry);
     }
 
     private List<FileChangeMessage> reconcileRoot(Path configuredRoot)
