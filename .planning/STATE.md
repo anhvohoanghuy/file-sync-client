@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 1
 current_phase_name: Service-Compatible Sync Client
 status: planning
-stopped_at: Completed 01-01-PLAN.md
-last_updated: "2026-08-15T05:12:05.540Z"
+stopped_at: Completed 01-02-PLAN.md
+last_updated: "2026-08-15T05:25:05.952Z"
 last_activity: 2026-08-15
 last_activity_desc: Mapped client and service contracts; user approved all appropriate endpoints.
 progress:
   total_phases: 1
   completed_phases: 0
   total_plans: 5
-  completed_plans: 1
+  completed_plans: 2
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-08-15)
 ## Current Position
 
 Phase: 1 of 1 (Service-Compatible Sync Client)
-Plan: 1 of 5 in current phase
+Plan: 2 of 5 in current phase
 Status: Ready to execute
 Last activity: 2026-08-15 - Mapped client and service contracts; user approved all appropriate endpoints.
 
-Progress: [██░░░░░░░░] 20%
+Progress: [████░░░░░░] 40%
 
 ## Performance Metrics
 
@@ -52,6 +52,7 @@ Progress: [██░░░░░░░░] 20%
 | Plan | Duration | Tasks | Files |
 |------|----------|-------|-------|
 | Phase 01 P01 | 8min | 2 tasks | 9 files |
+| Phase 01 P02 | 10min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -67,6 +68,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 01]: Refresh transitions serialize and atomically replace the complete server-returned token pair. — Prevents duplicate refreshes and preserves authoritative refresh-token rotation.
 - [Phase 01]: Logout is remote best-effort and local cleanup is unconditional. — A remote outage must not leave credentials retained in process memory.
 - [Phase 01]: Protected workers request the current authorization header immediately before each call. — Keeps token ownership and refresh policy out of upload code.
+- [Phase 01]: Authentication is an explicit startup gate; the returned profile is not persisted in the local manifest. — Keeps identity validation separate from local synchronization state.
+- [Phase 01]: Shutdown retains the in-memory session through a named bounded executor wait and invokes idempotent logout last. — Allows interrupted multipart work to abort with valid credentials without waiting indefinitely.
+- [Phase 01]: Worker intake closure is linearized with enqueue so no enqueue can complete after stopAccepting returns. — Provides a deterministic concurrency boundary for shutdown.
 
 ### Pending Todos
 
@@ -84,6 +88,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-08-15T05:11:40.943Z
-Stopped at: Completed 01-01-PLAN.md
+Last session: 2026-08-15T05:25:05.942Z
+Stopped at: Completed 01-02-PLAN.md
 Resume file: None

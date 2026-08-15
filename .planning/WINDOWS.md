@@ -15,7 +15,7 @@ last_updated: 2026-08-15T05:11:20.407Z
 
 | id | phase | kind | file | line | description | status | reason | recorded_at | resolved_at |
 |----|-------|------|------|------|-------------|--------|--------|-------------|-------------|
-| 1 | 01 | stub | src/main/java/com/example/file_sync_client/file_service/FileSyncWorker.java | 304 | Pre-existing rescanDirectory no-op remains because the service exposes no remote reconciliation endpoint. | open |  | 2026-08-15T05:11:20.407Z |  |
+| 1 | 01 | stub | src/main/java/com/example/file_sync_client/file_service/FileSyncWorker.java | 321 | Pre-existing rescanDirectory no-op remains because the service exposes no remote reconciliation endpoint. | open |  | 2026-08-15T05:11:20.407Z |  |
 
 ````json
 [
@@ -24,7 +24,7 @@ last_updated: 2026-08-15T05:11:20.407Z
     "kind": "stub",
     "phase": "01",
     "file": "src/main/java/com/example/file_sync_client/file_service/FileSyncWorker.java",
-    "line": 304,
+    "line": 321,
     "description": "Pre-existing rescanDirectory no-op remains because the service exposes no remote reconciliation endpoint.",
     "status": "open",
     "reason": "",

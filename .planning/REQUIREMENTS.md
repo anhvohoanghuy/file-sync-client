@@ -9,8 +9,8 @@
 
 - [x] **AUTH-01**: Client logs in through `POST /auth/login` using externally configured credentials without logging secrets.
 - [ ] **AUTH-02**: Client stores tokens in memory and refreshes access through `POST /auth/refresh` before expiry or after an authentication failure.
-- [ ] **AUTH-03**: Client performs best-effort `POST /auth/logout` with the active refresh token during graceful shutdown.
-- [ ] **AUTH-04**: Client validates the authenticated account through `GET /users/me` before starting file watchers.
+- [x] **AUTH-03**: Client performs best-effort `POST /auth/logout` with the active refresh token during graceful shutdown.
+- [x] **AUTH-04**: Client validates the authenticated account through `GET /users/me` before starting file watchers.
 
 ### Upload Lifecycle
 
@@ -55,8 +55,8 @@
 |-------------|-------|--------|
 | AUTH-01 | Phase 1 | Complete |
 | AUTH-02 | Phase 1 | Pending |
-| AUTH-03 | Phase 1 | Pending |
-| AUTH-04 | Phase 1 | Pending |
+| AUTH-03 | Phase 1 | Complete |
+| AUTH-04 | Phase 1 | Complete |
 | UPLD-01 | Phase 1 | Pending |
 | UPLD-02 | Phase 1 | Pending |
 | UPLD-03 | Phase 1 | Pending |
