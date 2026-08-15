@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 1
 current_phase_name: Service-Compatible Sync Client
 status: planning
-stopped_at: Completed 01-03-PLAN.md
-last_updated: "2026-08-15T05:37:18.213Z"
+stopped_at: Completed 01-04-PLAN.md
+last_updated: "2026-08-15T05:51:44.102Z"
 last_activity: 2026-08-15
 last_activity_desc: Mapped client and service contracts; user approved all appropriate endpoints.
 progress:
   total_phases: 1
   completed_phases: 0
   total_plans: 5
-  completed_plans: 3
+  completed_plans: 4
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-08-15)
 ## Current Position
 
 Phase: 1 of 1 (Service-Compatible Sync Client)
-Plan: 3 of 5 in current phase
+Plan: 4 of 5 in current phase
 Status: Ready to execute
 Last activity: 2026-08-15 - Mapped client and service contracts; user approved all appropriate endpoints.
 
-Progress: [██████░░░░] 60%
+Progress: [████████░░] 80%
 
 ## Performance Metrics
 
@@ -54,6 +54,7 @@ Progress: [██████░░░░] 60%
 | Phase 01 P01 | 8min | 2 tasks | 9 files |
 | Phase 01 P02 | 10min | 2 tasks | 4 files |
 | Phase 01 P03 | 10min | 2 tasks | 9 files |
+| Phase 01 P04 | 11min | 2 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -75,6 +76,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 01]: HTTP status remains authoritative for failure taxonomy; provider codes only narrow whether a 403 may refresh authentication. — Prevents untrusted provider text from broadening retry behavior.
 - [Phase 01]: Feign implicit retry is disabled so RemoteCallExecutor is the single bounded replay policy. — Makes total attempts deterministic and testable.
 - [Phase 01]: Non-idempotent transport loss is surfaced as UNKNOWN while definite HTTP failures retain typed terminal metadata. — Avoids duplicate state transitions when a response is lost.
+- [Phase 01]: Zero-byte files stop locally as UNSUPPORTED before checksum or HTTP initiation. — The provider requires positive part content and cannot complete an upload with no parts.
+- [Phase 01]: Lost initiate or complete responses become UNKNOWN without replay or abort. — The provider exposes neither idempotency keys nor upload reconciliation, and completion may already have committed.
+- [Phase 01]: Only part upload receives idempotent retry; abort is one best-effort cleanup attempt. — This preserves bounded recovery without masking or duplicating non-idempotent state transitions.
 
 ### Pending Todos
 
@@ -92,6 +96,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-08-15T05:37:18.203Z
-Stopped at: Completed 01-03-PLAN.md
+Last session: 2026-08-15T05:51:44.092Z
+Stopped at: Completed 01-04-PLAN.md
 Resume file: None
