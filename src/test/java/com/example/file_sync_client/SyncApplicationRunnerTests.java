@@ -43,6 +43,12 @@ import org.springframework.http.ResponseEntity;
 
 class SyncApplicationRunnerTests {
 
+    @Test
+    void shutdownTimeoutCoversTransportAndCleanupGrace() {
+        assertThat(SyncApplicationRunner.SHUTDOWN_TIMEOUT)
+                .isGreaterThanOrEqualTo(Duration.ofSeconds(67));
+    }
+
     @TempDir
     private Path tempDirectory;
 

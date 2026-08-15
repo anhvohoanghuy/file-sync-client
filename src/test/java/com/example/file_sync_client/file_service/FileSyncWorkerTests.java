@@ -41,6 +41,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.ResponseEntity;
 import org.junit.jupiter.api.Test;
@@ -346,7 +347,7 @@ class FileSyncWorkerTests {
     }
 
     @Test
-    void abortWaitsForAllPartTasksToSettle() throws Exception {
+    void abortNeverOvertakesPartPastLegacyDeadline() throws Exception {
         Path file = tempDirectory.resolve("multipart.bin");
         try (OutputStream output = Files.newOutputStream(file)) {
             output.write(new byte[FileSyncWorker.MAX_PART_SIZE_BYTES]);
@@ -355,8 +356,7 @@ class FileSyncWorkerTests {
         UUID uploadId = UUID.randomUUID();
         CountDownLatch secondStarted = new CountDownLatch(1);
         CountDownLatch releaseSecond = new CountDownLatch(1);
-        AtomicBoolean secondSettled = new AtomicBoolean();
-        AtomicBoolean abortAfterSettlement = new AtomicBoolean();
+        AtomicBoolean abortCalled = new AtomicBoolean();
         FileServiceClient client = mock(FileServiceClient.class);
         when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
                 .thenReturn(initiation(uploadId, file));
@@ -381,33 +381,121 @@ class FileSyncWorkerTests {
                         }
                         return new UploadPartResponse(
                                 uploadId, 2, "etag", FileStatus.UPLOADING);
-                    } finally {
-                        secondSettled.set(true);
                     }
                 });
         when(client.abort("Bearer test", uploadId)).thenAnswer(invocation -> {
-            abortAfterSettlement.set(secondSettled.get());
+            abortCalled.set(true);
             return ResponseEntity.noContent().build();
         });
         FileSyncWorker worker = worker(client, mock(ManifestService.class));
-        ExecutorService releaser = Executors.newSingleThreadExecutor();
-        releaser.submit(() -> {
+        ExecutorService caller = Executors.newSingleThreadExecutor();
+        java.util.concurrent.Future<?> upload = caller.submit(() -> {
+            assertThatThrownBy(() -> worker.uploadFile(file))
+                    .isInstanceOf(IOException.class);
+        });
+
+        try {
+            assertThat(secondStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            Thread.sleep(2_200);
+            assertThat(abortCalled).isFalse();
+            releaseSecond.countDown();
+            upload.get(2, TimeUnit.SECONDS);
+            assertThat(abortCalled).isTrue();
+        } finally {
+            releaseSecond.countDown();
+            caller.shutdownNow();
+            worker.stopUploadExecutor();
+        }
+    }
+
+    @Test
+    void cancelledBeforeStartCountsAsSettledExactlyOnce() throws Exception {
+        Path file = multipartFile("queued-cancel.bin");
+        UUID uploadId = UUID.randomUUID();
+        FileServiceClient client = mock(FileServiceClient.class);
+        when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
+                .thenReturn(initiation(uploadId, file));
+        when(client.uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any()))
+                .thenThrow(serviceFailure(400, FailureKind.VALIDATION_OR_CONFLICT));
+        when(client.abort("Bearer test", uploadId))
+                .thenReturn(ResponseEntity.noContent().build());
+        ExecutorService singleUploadThread = Executors.newSingleThreadExecutor();
+        FileSyncWorker worker = worker(
+                client, mock(ManifestService.class), singleUploadThread);
+        ExecutorService caller = Executors.newSingleThreadExecutor();
+
+        try {
+            java.util.concurrent.Future<?> result = caller.submit(() -> {
+                assertThatThrownBy(() -> worker.uploadFile(file))
+                        .isInstanceOf(IOException.class);
+            });
+            result.get(1, TimeUnit.SECONDS);
+            verify(client, never()).uploadPart(
+                    eq("Bearer test"), eq(uploadId), eq(2), any());
+            verify(client, times(1)).abort("Bearer test", uploadId);
+        } finally {
+            caller.shutdownNow();
+            worker.stopUploadExecutor();
+        }
+    }
+
+    @Test
+    void interruptedCallerWaitsForActivePartThenRestoresInterrupt()
+            throws Exception {
+        Path file = tempDirectory.resolve("interrupt.bin");
+        Files.writeString(file, "payload");
+        UUID uploadId = UUID.randomUUID();
+        CountDownLatch partStarted = new CountDownLatch(1);
+        CountDownLatch releasePart = new CountDownLatch(1);
+        AtomicBoolean abortCalled = new AtomicBoolean();
+        AtomicBoolean interruptRestored = new AtomicBoolean();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        FileServiceClient client = mock(FileServiceClient.class);
+        when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
+                .thenReturn(initiation(uploadId, file));
+        when(client.uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any()))
+                .thenAnswer(invocation -> {
+                    partStarted.countDown();
+                    while (releasePart.getCount() > 0) {
+                        try {
+                            releasePart.await(20, TimeUnit.MILLISECONDS);
+                        } catch (InterruptedException ignored) {
+                            // Model a transport that ignores Future cancellation.
+                        }
+                    }
+                    return new UploadPartResponse(
+                            uploadId, 1, "etag", FileStatus.UPLOADING);
+                });
+        when(client.abort("Bearer test", uploadId)).thenAnswer(invocation -> {
+            abortCalled.set(true);
+            return ResponseEntity.noContent().build();
+        });
+        FileSyncWorker worker = worker(client, mock(ManifestService.class));
+        Thread caller = new Thread(() -> {
             try {
-                assertThat(secondStarted.await(2, TimeUnit.SECONDS)).isTrue();
-                Thread.sleep(200);
-                releaseSecond.countDown();
-            } catch (InterruptedException exception) {
-                Thread.currentThread().interrupt();
+                worker.uploadFile(file);
+            } catch (Throwable exception) {
+                failure.set(exception);
+            } finally {
+                interruptRestored.set(Thread.currentThread().isInterrupted());
             }
         });
 
         try {
-            assertThatThrownBy(() -> worker.uploadFile(file))
-                    .isInstanceOf(IOException.class);
-            assertThat(abortAfterSettlement).isTrue();
+            caller.start();
+            assertThat(partStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            caller.interrupt();
+            Thread.sleep(2_200);
+            assertThat(abortCalled).isFalse();
+            releasePart.countDown();
+            caller.join(2_000);
+            assertThat(caller.isAlive()).isFalse();
+            assertThat(failure.get()).isInstanceOf(IOException.class);
+            assertThat(interruptRestored).isTrue();
+            assertThat(abortCalled).isTrue();
         } finally {
-            releaseSecond.countDown();
-            releaser.shutdownNow();
+            releasePart.countDown();
+            caller.interrupt();
             worker.stopUploadExecutor();
         }
     }
@@ -714,6 +802,30 @@ class FileSyncWorkerTests {
     ) {
         AuthenticationService authenticationService = authenticationService();
         return worker(client, authenticationService, manifestService);
+    }
+
+    private FileSyncWorker worker(
+            FileServiceClient client,
+            ManifestService manifestService,
+            ExecutorService uploadExecutor
+    ) {
+        AuthenticationService authenticationService = authenticationService();
+        return new FileSyncWorker(
+                new ArrayBlockingQueue<>(1), client, authenticationService,
+                new RemoteCallExecutor(authenticationService),
+                new FileServiceProperties("user", "password", "test-device"),
+                syncRootsProperties(), manifestService,
+                new RootConfinedSnapshotService(syncRootsProperties()),
+                uploadExecutor);
+    }
+
+    private Path multipartFile(String name) throws IOException {
+        Path file = tempDirectory.resolve(name);
+        try (OutputStream output = Files.newOutputStream(file)) {
+            output.write(new byte[FileSyncWorker.MAX_PART_SIZE_BYTES]);
+            output.write(1);
+        }
+        return file;
     }
 
     private FileSyncWorker worker(
