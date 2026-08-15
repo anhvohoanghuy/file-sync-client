@@ -1,6 +1,7 @@
 package com.example.file_sync_client.file_service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
@@ -19,6 +20,8 @@ import com.example.file_sync_client.file_service.dto.UploadInitiationResponse;
 import com.example.file_sync_client.file_service.dto.UploadPartResponse;
 import com.example.file_sync_client.file_service.dto.UploadRequest;
 import com.example.file_sync_client.file_service.error.RemoteCallExecutor;
+import com.example.file_sync_client.file_service.error.ServiceApiException;
+import com.example.file_sync_client.file_service.error.ServiceApiException.FailureKind;
 import com.example.file_sync_client.manifest.ManifestService;
 import com.example.file_sync_client.manifest.SyncRootsProperties;
 import java.io.IOException;
@@ -174,13 +177,8 @@ class FileSyncWorkerTests {
                         "etag",
                         FileStatus.UPLOADING
                 ));
-        FileSyncWorker worker = new FileSyncWorker(
-                new ArrayBlockingQueue<>(1),
-                client,
-                authenticationService,
-                new FileServiceProperties("user", "password", "test-device"),
-                syncRootsProperties()
-        );
+        FileSyncWorker worker = worker(
+                client, authenticationService, mock(ManifestService.class));
 
         try {
             worker.uploadFile(file);
@@ -210,7 +208,7 @@ class FileSyncWorkerTests {
                         initiationRequest.getValue().checksum()
                 )
         );
-        verify(authenticationService, times(3)).authorizationHeader();
+        verify(authenticationService, times(3)).authorizationContext();
     }
 
     @Test
@@ -225,16 +223,11 @@ class FileSyncWorkerTests {
                         uploadId, "failed.txt", "files", FileStatus.INITIATED,
                         "failed.txt", null));
         when(client.uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any()))
-                .thenThrow(new IllegalStateException("network error"));
+                .thenThrow(serviceFailure(500, FailureKind.TRANSIENT));
         when(client.abort("Bearer test", uploadId))
                 .thenReturn(ResponseEntity.noContent().build());
-        FileSyncWorker worker = new FileSyncWorker(
-                new ArrayBlockingQueue<>(1),
-                client,
-                authenticationService,
-                new FileServiceProperties("user", "password", "test-device"),
-                syncRootsProperties()
-        );
+        FileSyncWorker worker = worker(
+                client, authenticationService, mock(ManifestService.class));
 
         try {
             org.assertj.core.api.Assertions.assertThatThrownBy(
@@ -251,7 +244,122 @@ class FileSyncWorkerTests {
         verify(client, never()).complete(any(), any(), any());
         verify(authenticationService,
                 times(2 + FileSyncWorker.MAX_UPLOAD_ATTEMPTS))
-                .authorizationHeader();
+                .authorizationContext();
+    }
+
+    @Test
+    void terminalPartRejectionAbortsOnceWithoutCompleting() throws IOException {
+        Path file = tempDirectory.resolve("bad-part.txt");
+        Files.writeString(file, "payload");
+        UUID uploadId = UUID.randomUUID();
+        FileServiceClient client = mock(FileServiceClient.class);
+        when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
+                .thenReturn(initiation(uploadId, file));
+        when(client.uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any()))
+                .thenThrow(serviceFailure(
+                        400, FailureKind.VALIDATION_OR_CONFLICT));
+        FileSyncWorker worker = worker(client, mock(ManifestService.class));
+
+        try {
+            assertThatThrownBy(() -> worker.uploadFile(file))
+                    .isInstanceOf(IOException.class)
+                    .hasRootCauseInstanceOf(ServiceApiException.class);
+        } finally {
+            worker.stopUploadExecutor();
+        }
+
+        verify(client).uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any());
+        verify(client).abort("Bearer test", uploadId);
+        verify(client, never()).complete(any(), any(), any());
+    }
+
+    @Test
+    void explicitCompletionRejectionAbortsOnce() throws IOException {
+        Path file = tempDirectory.resolve("rejected-complete.txt");
+        Files.writeString(file, "payload");
+        UUID uploadId = UUID.randomUUID();
+        FileServiceClient client = mock(FileServiceClient.class);
+        when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
+                .thenReturn(initiation(uploadId, file));
+        when(client.uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any()))
+                .thenReturn(new UploadPartResponse(
+                        uploadId, 1, "etag", FileStatus.UPLOADING));
+        when(client.complete(eq("Bearer test"), eq(uploadId), any()))
+                .thenThrow(serviceFailure(
+                        409, FailureKind.VALIDATION_OR_CONFLICT));
+        FileSyncWorker worker = worker(client, mock(ManifestService.class));
+
+        try {
+            assertThatThrownBy(() -> worker.uploadFile(file))
+                    .isInstanceOf(IOException.class)
+                    .hasRootCauseInstanceOf(ServiceApiException.class);
+        } finally {
+            worker.stopUploadExecutor();
+        }
+
+        verify(client).complete(eq("Bearer test"), eq(uploadId), any());
+        verify(client).abort("Bearer test", uploadId);
+    }
+
+    @Test
+    void abortFailureDoesNotReplaceOriginalUploadFailure() throws IOException {
+        Path file = tempDirectory.resolve("abort-fails.txt");
+        Files.writeString(file, "payload");
+        UUID uploadId = UUID.randomUUID();
+        ServiceApiException partFailure = serviceFailure(
+                404, FailureKind.NOT_FOUND);
+        FileServiceClient client = mock(FileServiceClient.class);
+        when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
+                .thenReturn(initiation(uploadId, file));
+        when(client.uploadPart(eq("Bearer test"), eq(uploadId), eq(1), any()))
+                .thenThrow(partFailure);
+        when(client.abort("Bearer test", uploadId))
+                .thenThrow(new RuntimeException(new IOException("abort lost")));
+        FileSyncWorker worker = worker(client, mock(ManifestService.class));
+
+        try {
+            assertThatThrownBy(() -> worker.uploadFile(file))
+                    .isInstanceOf(IOException.class)
+                    .hasRootCause(partFailure);
+        } finally {
+            worker.stopUploadExecutor();
+        }
+
+        verify(client).abort("Bearer test", uploadId);
+    }
+
+    @Test
+    void definiteAuthenticationRejectionRefreshesAndReplaysOnce()
+            throws IOException {
+        Path file = tempDirectory.resolve("refresh.txt");
+        Files.writeString(file, "payload");
+        UUID uploadId = UUID.randomUUID();
+        FileServiceClient client = mock(FileServiceClient.class);
+        AuthenticationService authenticationService = authenticationService();
+        when(authenticationService.refreshAfterAuthenticationFailure(1))
+                .thenReturn(new AuthenticationService.AuthorizationContext(
+                        "Bearer refreshed", 2));
+        when(client.initiate(eq("Bearer test"), eq("test-device"), any()))
+                .thenThrow(serviceFailure(401, FailureKind.AUTHENTICATION));
+        when(client.initiate(eq("Bearer refreshed"), eq("test-device"), any()))
+                .thenReturn(initiation(uploadId, file));
+        when(client.uploadPart(
+                eq("Bearer test"), eq(uploadId), eq(1), any()))
+                .thenReturn(new UploadPartResponse(
+                        uploadId, 1, "etag", FileStatus.UPLOADING));
+        FileSyncWorker worker = worker(
+                client, authenticationService, mock(ManifestService.class));
+
+        try {
+            worker.uploadFile(file);
+        } finally {
+            worker.stopUploadExecutor();
+        }
+
+        verify(client).initiate(eq("Bearer test"), eq("test-device"), any());
+        verify(client).initiate(
+                eq("Bearer refreshed"), eq("test-device"), any());
+        verify(authenticationService).refreshAfterAuthenticationFailure(1);
     }
 
     @Test
@@ -317,6 +425,14 @@ class FileSyncWorkerTests {
             ManifestService manifestService
     ) {
         AuthenticationService authenticationService = authenticationService();
+        return worker(client, authenticationService, manifestService);
+    }
+
+    private FileSyncWorker worker(
+            FileServiceClient client,
+            AuthenticationService authenticationService,
+            ManifestService manifestService
+    ) {
         return new FileSyncWorker(
                 new ArrayBlockingQueue<>(1),
                 client,
@@ -326,6 +442,13 @@ class FileSyncWorkerTests {
                 syncRootsProperties(),
                 manifestService
         );
+    }
+
+    private ServiceApiException serviceFailure(
+            int status,
+            FailureKind kind
+    ) {
+        return new ServiceApiException(status, "TEST", "test failure", kind);
     }
 
     private UploadInitiationResponse initiation(UUID uploadId, Path file) {
