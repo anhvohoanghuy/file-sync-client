@@ -4,5 +4,7 @@ public enum SyncStatus {
     PENDING,
     SYNCED,
     FAILED,
+    UNSUPPORTED,
+    UNKNOWN,
     PENDING_DELETE
 }

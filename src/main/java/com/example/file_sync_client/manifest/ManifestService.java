@@ -6,7 +6,8 @@ import com.example.file_sync_client.entity.SyncEntry;
 import com.example.file_sync_client.entity.SyncEntryType;
 import com.example.file_sync_client.entity.SyncRoot;
 import com.example.file_sync_client.entity.SyncStatus;
-import com.example.file_sync_client.repo.*;
+import com.example.file_sync_client.repo.SyncEntryRepository;
+import com.example.file_sync_client.repo.SyncRootRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -111,6 +112,31 @@ public class ManifestService {
         return metadata.entryType() == SyncEntryType.FILE
                 ? List.of(new FileChangeMessage(type, path))
                 : List.of();
+    }
+
+    @Transactional
+    public void markUnsupported(Path path, String safeReason) {
+        markStatus(path, SyncStatus.UNSUPPORTED);
+    }
+
+    @Transactional
+    public void markUnknown(Path path, String safeReason) {
+        markStatus(path, SyncStatus.UNKNOWN);
+    }
+
+    private void markStatus(Path path, SyncStatus status) {
+        SyncRoot root = findRootFor(path).orElseThrow(() ->
+                new IllegalStateException(
+                        "No manifest root contains path: " + path));
+        String relativePath = relativePath(
+                Path.of(root.getAbsolutePath()), path);
+        SyncEntry entry = entryRepository
+                .findByRootIdAndRelativePath(root.getId(), relativePath)
+                .orElseThrow(() -> new IllegalStateException(
+                        "No manifest entry exists for path: " + path));
+        entry.setSyncStatus(status);
+        entry.setUpdatedAt(Instant.now());
+        entryRepository.save(entry);
     }
 
     private List<FileChangeMessage> reconcileRoot(Path configuredRoot)

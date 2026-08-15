@@ -7,11 +7,16 @@ import com.example.file_sync_client.file_service.dto.CompleteUploadRequest;
 import com.example.file_sync_client.file_service.dto.UploadInitiationResponse;
 import com.example.file_sync_client.file_service.dto.UploadPartResponse;
 import com.example.file_sync_client.file_service.dto.UploadRequest;
+import com.example.file_sync_client.file_service.error.RemoteCallExecutor;
+import com.example.file_sync_client.file_service.error.RemoteCallExecutor.OperationSafety;
+import com.example.file_sync_client.file_service.error.RemoteCallExecutor.Outcome;
+import com.example.file_sync_client.file_service.error.RemoteCallExecutor.RemoteCallException;
+import com.example.file_sync_client.manifest.ManifestService;
 import com.example.file_sync_client.manifest.SyncRootsProperties;
 import jakarta.annotation.PreDestroy;
-import lombok.RequiredArgsConstructor;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -35,7 +40,6 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @Component
-@RequiredArgsConstructor
 public class FileSyncWorker implements Runnable {
     private static final Logger LOGGER = LogManager.getLogger(FileSyncWorker.class);
 
@@ -48,11 +52,45 @@ public class FileSyncWorker implements Runnable {
 
     private final FileServiceClient fileServiceClient;
     private final AuthenticationService authenticationService;
+    private final RemoteCallExecutor remoteCallExecutor;
     private final FileServiceProperties fileServiceProperties;
     private final SyncRootsProperties syncRootsProperties;
+    private final ManifestService manifestService;
     private final ExecutorService uploadExecutor =
             Executors.newFixedThreadPool(UPLOAD_THREAD_COUNT);
     private final AtomicBoolean accepting = new AtomicBoolean(true);
+
+    @Autowired
+    public FileSyncWorker(
+            BlockingQueue<FileChangeMessage> messageQueue,
+            FileServiceClient fileServiceClient,
+            AuthenticationService authenticationService,
+            RemoteCallExecutor remoteCallExecutor,
+            FileServiceProperties fileServiceProperties,
+            SyncRootsProperties syncRootsProperties,
+            ManifestService manifestService
+    ) {
+        this.messageQueue = messageQueue;
+        this.fileServiceClient = fileServiceClient;
+        this.authenticationService = authenticationService;
+        this.remoteCallExecutor = remoteCallExecutor;
+        this.fileServiceProperties = fileServiceProperties;
+        this.syncRootsProperties = syncRootsProperties;
+        this.manifestService = manifestService;
+    }
+
+    /** Compatibility constructor retained for focused lifecycle tests. */
+    public FileSyncWorker(
+            BlockingQueue<FileChangeMessage> messageQueue,
+            FileServiceClient fileServiceClient,
+            AuthenticationService authenticationService,
+            FileServiceProperties fileServiceProperties,
+            SyncRootsProperties syncRootsProperties
+    ) {
+        this(messageQueue, fileServiceClient, authenticationService,
+                new RemoteCallExecutor(authenticationService),
+                fileServiceProperties, syncRootsProperties, null);
+    }
 
     public boolean enqueue(FileChangeMessage message) {
         synchronized (accepting) {
@@ -105,17 +143,51 @@ public class FileSyncWorker implements Runnable {
     }
 
     public void uploadFile(Path path) throws IOException {
+        if (Files.size(path) == 0) {
+            requireManifestService().markUnsupported(
+                    path, "Zero-byte files are not supported by the service");
+            return;
+        }
         CopyOnWriteArrayList<byte[]> parts = splitFile(path);
         String checksum = checksum(parts);
-        UUID fileUploadId = initiateFileUpload(path, checksum);
+        UUID fileUploadId;
+        try {
+            fileUploadId = initiateFileUpload(path, checksum);
+        } catch (RemoteCallException exception) {
+            if (exception.outcome() == Outcome.UNKNOWN) {
+                requireManifestService().markUnknown(
+                        path, "Upload initiation response was lost");
+                throw new IOException(
+                        "Upload initiation outcome is unknown: " + path,
+                        exception);
+            }
+            throw new IOException("Cannot initiate file upload: " + path,
+                    exception);
+        }
 
         try {
             List<Integer> uploadedPartNumbers = uploadParts(fileUploadId, parts);
-            fileServiceClient.complete(
-                    authenticationService.authorizationHeader(),
-                    fileUploadId,
-                    new CompleteUploadRequest(uploadedPartNumbers, checksum)
-            );
+            try {
+                remoteCallExecutor.execute(
+                        OperationSafety.NON_IDEMPOTENT,
+                        authorization -> fileServiceClient.complete(
+                                authorization,
+                                fileUploadId,
+                                new CompleteUploadRequest(
+                                        uploadedPartNumbers, checksum))
+                );
+            } catch (RemoteCallException exception) {
+                if (exception.outcome() == Outcome.UNKNOWN) {
+                    requireManifestService().markUnknown(
+                            path, "Upload completion response was lost");
+                    throw new AmbiguousCompletionException(exception);
+                }
+                throw exception;
+            }
+        } catch (AmbiguousCompletionException exception) {
+            throw new IOException(
+                    "Upload completion outcome is unknown: " + path,
+                    exception.getCause());
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             abortQuietly(fileUploadId);
@@ -149,18 +221,36 @@ public class FileSyncWorker implements Runnable {
         );
 
         try {
-            UploadInitiationResponse initiation = fileServiceClient.initiate(
-                    authenticationService.authorizationHeader(),
-                    fileServiceProperties.deviceId(),
-                    request
+            UploadInitiationResponse initiation = remoteCallExecutor.execute(
+                    OperationSafety.NON_IDEMPOTENT,
+                    authorization -> fileServiceClient.initiate(
+                            authorization,
+                            fileServiceProperties.deviceId(),
+                            request)
             );
             return Objects.requireNonNull(
                     initiation.fileUploadId(),
                     "The initiate response did not contain fileUploadId"
             );
+        } catch (RemoteCallException exception) {
+            throw exception;
         } catch (RuntimeException exception) {
             throw new IOException("Cannot initiate file upload: " + path,
                     exception);
+        }
+    }
+
+    private ManifestService requireManifestService() {
+        if (manifestService == null) {
+            throw new IllegalStateException("ManifestService is required");
+        }
+        return manifestService;
+    }
+
+    private static final class AmbiguousCompletionException
+            extends RuntimeException {
+        private AmbiguousCompletionException(Throwable cause) {
+            super(cause);
         }
     }
 
