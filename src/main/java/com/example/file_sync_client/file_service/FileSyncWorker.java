@@ -46,6 +46,7 @@ public class FileSyncWorker implements Runnable {
     private final BlockingQueue<FileChangeMessage> messageQueue;
 
     private final FileServiceClient fileServiceClient;
+    private final AuthenticationService authenticationService;
     private final FileServiceProperties fileServiceProperties;
     private final SyncRootsProperties syncRootsProperties;
     private final ExecutorService uploadExecutor =
@@ -94,7 +95,7 @@ public class FileSyncWorker implements Runnable {
         try {
             List<Integer> uploadedPartNumbers = uploadParts(fileUploadId, parts);
             fileServiceClient.complete(
-                    fileServiceProperties.authorization(),
+                    authenticationService.authorizationHeader(),
                     fileUploadId,
                     new CompleteUploadRequest(uploadedPartNumbers, checksum)
             );
@@ -132,7 +133,7 @@ public class FileSyncWorker implements Runnable {
 
         try {
             UploadInitiationResponse initiation = fileServiceClient.initiate(
-                    fileServiceProperties.authorization(),
+                    authenticationService.authorizationHeader(),
                     fileServiceProperties.deviceId(),
                     request
             );
@@ -179,7 +180,7 @@ public class FileSyncWorker implements Runnable {
         for (int attempt = 1; attempt <= MAX_UPLOAD_ATTEMPTS; attempt++) {
             try {
                 UploadPartResponse response = fileServiceClient.uploadPart(
-                        fileServiceProperties.authorization(),
+                        authenticationService.authorizationHeader(),
                         fileUploadId,
                         partNumber,
                         data
@@ -228,7 +229,7 @@ public class FileSyncWorker implements Runnable {
         }
         try {
             fileServiceClient.abort(
-                    fileServiceProperties.authorization(),
+                    authenticationService.authorizationHeader(),
                     fileUploadId
             );
         } catch (RuntimeException abortFailure) {
@@ -263,7 +264,7 @@ public class FileSyncWorker implements Runnable {
 
             try {
                 fileServiceClient.delete(
-                        fileServiceProperties.authorization(),
+                        authenticationService.authorizationHeader(),
                         fileServiceProperties.deviceId(),
                         relativePath
                 );

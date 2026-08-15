@@ -4,15 +4,24 @@ import com.example.file_sync_client.config.FileServiceProperties;
 import com.example.file_sync_client.file_service.client.FileServiceClient;
 import com.example.file_sync_client.file_service.dto.AuthContracts.AuthResponse;
 import com.example.file_sync_client.file_service.dto.AuthContracts.LoginRequest;
+import com.example.file_sync_client.file_service.dto.AuthContracts.RefreshTokenRequest;
 import com.example.file_sync_client.file_service.dto.AuthContracts.UserProfileResponse;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /** Owns the process-local authenticated session for the sync client. */
 @Service
 public class AuthenticationService {
+
+    static final Duration REFRESH_SKEW = Duration.ofSeconds(30);
+
+    private static final Logger LOGGER =
+            LogManager.getLogger(AuthenticationService.class);
 
     private final FileServiceClient fileServiceClient;
     private final FileServiceProperties properties;
@@ -70,18 +79,74 @@ public class AuthenticationService {
     }
 
     public String authorizationHeader() {
+        Session snapshot;
         synchronized (sessionMonitor) {
-            if (session == null) {
-                throw new IllegalStateException("No authenticated session is active");
-            }
-            return session.authorizationHeader();
+            snapshot = requireSession();
+        }
+        if (!requiresRefresh(snapshot)) {
+            return snapshot.authorizationHeader();
+        }
+        return refreshIfRequired(snapshot);
+    }
+
+    public String refresh() {
+        synchronized (sessionMonitor) {
+            return refreshLocked(requireSession()).authorizationHeader();
         }
     }
 
     public void logout() {
         synchronized (sessionMonitor) {
-            session = null;
+            if (session == null) {
+                return;
+            }
+            try {
+                fileServiceClient.logout(
+                        new RefreshTokenRequest(session.refreshToken()));
+            } catch (RuntimeException failure) {
+                LOGGER.warn("Remote logout failed; local session will be cleared");
+            } finally {
+                session = null;
+            }
         }
+    }
+
+    private String refreshIfRequired(Session snapshot) {
+        synchronized (sessionMonitor) {
+            Session active = requireSession();
+            if (active != snapshot && !requiresRefresh(active)) {
+                return active.authorizationHeader();
+            }
+            if (!requiresRefresh(active)) {
+                return active.authorizationHeader();
+            }
+            return refreshLocked(active).authorizationHeader();
+        }
+    }
+
+    private Session refreshLocked(Session active) {
+        AuthResponse response;
+        try {
+            response = fileServiceClient.refresh(
+                    new RefreshTokenRequest(active.refreshToken()));
+        } catch (RuntimeException failure) {
+            throw new IllegalStateException("Authentication token refresh failed");
+        }
+        Session replacement = sessionFrom(response);
+        session = replacement;
+        return replacement;
+    }
+
+    private boolean requiresRefresh(Session candidate) {
+        Instant refreshAt = clock.instant().plus(REFRESH_SKEW);
+        return !refreshAt.isBefore(candidate.accessExpiresAt());
+    }
+
+    private Session requireSession() {
+        if (session == null) {
+            throw new IllegalStateException("No authenticated session is active");
+        }
+        return session;
     }
 
     private Session sessionFrom(AuthResponse response) {
@@ -146,6 +211,14 @@ public class AuthenticationService {
 
         private String authorizationHeader() {
             return tokenType + " " + accessToken;
+        }
+
+        private String refreshToken() {
+            return refreshToken;
+        }
+
+        private Instant accessExpiresAt() {
+            return accessExpiresAt;
         }
     }
 }
