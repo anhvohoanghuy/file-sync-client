@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 1
 current_phase_name: Service-Compatible Sync Client
 status: planning
-stopped_at: Completed 01-02-PLAN.md
-last_updated: "2026-08-15T05:25:05.952Z"
+stopped_at: Completed 01-03-PLAN.md
+last_updated: "2026-08-15T05:37:18.213Z"
 last_activity: 2026-08-15
 last_activity_desc: Mapped client and service contracts; user approved all appropriate endpoints.
 progress:
   total_phases: 1
   completed_phases: 0
   total_plans: 5
-  completed_plans: 2
+  completed_plans: 3
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-08-15)
 ## Current Position
 
 Phase: 1 of 1 (Service-Compatible Sync Client)
-Plan: 2 of 5 in current phase
+Plan: 3 of 5 in current phase
 Status: Ready to execute
 Last activity: 2026-08-15 - Mapped client and service contracts; user approved all appropriate endpoints.
 
-Progress: [████░░░░░░] 40%
+Progress: [██████░░░░] 60%
 
 ## Performance Metrics
 
@@ -53,6 +53,7 @@ Progress: [████░░░░░░] 40%
 |------|----------|-------|-------|
 | Phase 01 P01 | 8min | 2 tasks | 9 files |
 | Phase 01 P02 | 10min | 2 tasks | 4 files |
+| Phase 01 P03 | 10min | 2 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -71,6 +72,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 01]: Authentication is an explicit startup gate; the returned profile is not persisted in the local manifest. — Keeps identity validation separate from local synchronization state.
 - [Phase 01]: Shutdown retains the in-memory session through a named bounded executor wait and invokes idempotent logout last. — Allows interrupted multipart work to abort with valid credentials without waiting indefinitely.
 - [Phase 01]: Worker intake closure is linearized with enqueue so no enqueue can complete after stopAccepting returns. — Provides a deterministic concurrency boundary for shutdown.
+- [Phase 01]: HTTP status remains authoritative for failure taxonomy; provider codes only narrow whether a 403 may refresh authentication. — Prevents untrusted provider text from broadening retry behavior.
+- [Phase 01]: Feign implicit retry is disabled so RemoteCallExecutor is the single bounded replay policy. — Makes total attempts deterministic and testable.
+- [Phase 01]: Non-idempotent transport loss is surfaced as UNKNOWN while definite HTTP failures retain typed terminal metadata. — Avoids duplicate state transitions when a response is lost.
 
 ### Pending Todos
 
@@ -88,6 +92,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-08-15T05:25:05.942Z
-Stopped at: Completed 01-02-PLAN.md
+Last session: 2026-08-15T05:37:18.203Z
+Stopped at: Completed 01-03-PLAN.md
 Resume file: None

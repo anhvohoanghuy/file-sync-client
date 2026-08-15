@@ -8,7 +8,7 @@
 ### Authentication
 
 - [x] **AUTH-01**: Client logs in through `POST /auth/login` using externally configured credentials without logging secrets.
-- [ ] **AUTH-02**: Client stores tokens in memory and refreshes access through `POST /auth/refresh` before expiry or after an authentication failure.
+- [x] **AUTH-02**: Client stores tokens in memory and refreshes access through `POST /auth/refresh` before expiry or after an authentication failure.
 - [x] **AUTH-03**: Client performs best-effort `POST /auth/logout` with the active refresh token during graceful shutdown.
 - [x] **AUTH-04**: Client validates the authenticated account through `GET /users/me` before starting file watchers.
 
@@ -20,7 +20,7 @@
 
 ### Error Handling
 
-- [ ] **ERR-01**: Client decodes `ApiErrorResponse` and distinguishes authentication, validation/conflict, not-found, and transient service failures.
+- [x] **ERR-01**: Client decodes `ApiErrorResponse` and distinguishes authentication, validation/conflict, not-found, and transient service failures.
 - [ ] **ERR-02**: Retry behavior is bounded and only retries safe authentication refresh/replay or recoverable idempotent part-upload failures. Initiate and complete lost responses are terminal `UNKNOWN` outcomes because the service has no idempotency or reconciliation endpoint.
 
 ### Deletion Compatibility
@@ -54,13 +54,13 @@
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | AUTH-01 | Phase 1 | Complete |
-| AUTH-02 | Phase 1 | Pending |
+| AUTH-02 | Phase 1 | Complete |
 | AUTH-03 | Phase 1 | Complete |
 | AUTH-04 | Phase 1 | Complete |
 | UPLD-01 | Phase 1 | Pending |
 | UPLD-02 | Phase 1 | Pending |
 | UPLD-03 | Phase 1 | Pending |
-| ERR-01 | Phase 1 | Pending |
+| ERR-01 | Phase 1 | Complete |
 | ERR-02 | Phase 1 | Pending |
 | SYNC-01 | Phase 1 | Pending |
 | TEST-01 | Phase 1 | Pending |
