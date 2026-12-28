@@ -25,6 +25,15 @@ class RemoteCallExecutorTests {
         Thread.interrupted();
     }
 
+    @Test void accountLockDoesNotRetryAndInvalidatesSession() {
+        when(authenticationService.authorizationContext()).thenReturn(new AuthenticationService.AuthorizationContext("Bearer old",1));
+        var calls=new AtomicInteger();
+        assertThatThrownBy(()->executor().execute(RemoteCallExecutor.OperationSafety.IDEMPOTENT,authorization->{calls.incrementAndGet();throw serviceFailure(403,"ACCOUNT_LOCKED",ServiceApiException.FailureKind.PERMANENT);})).isInstanceOf(ServiceApiException.class);
+        assertThat(calls).hasValue(1);
+        verify(authenticationService).invalidateRevoked();
+        verify(authenticationService,never()).refreshAfterAuthenticationFailure(1);
+    }
+
     @Test
     void refreshesAndReplaysOneAuthenticationFailureWithNewAuthorization() {
         when(authenticationService.authorizationContext())

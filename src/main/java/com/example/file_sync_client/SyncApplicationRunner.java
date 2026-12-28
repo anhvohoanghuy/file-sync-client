@@ -100,7 +100,7 @@ public class SyncApplicationRunner implements ApplicationRunner {
         executor.execute(() -> {
             workerRunning = true;
             try { worker.run(); }
-            finally { workerRunning = false; }
+            finally { workerRunning = false;if(authenticationService.isRevoked())executor.shutdownNow(); }
         });
         executor.execute(() -> {
             watcherRunning = true;

@@ -40,6 +40,16 @@ class AuthenticationServiceTests {
     private static final String USERNAME = "sync-agent";
     private static final String PASSWORD = "configured-password";
 
+    @Test void terminalRefreshDenialRevokesLocalSession() {
+        FileServiceClient client=authenticatedClient(120);
+        when(client.refresh(new RefreshTokenRequest("refresh-1"))).thenThrow(new com.example.file_sync_client.file_service.error.ServiceApiException(401,"REFRESH_TOKEN_REVOKED","Revoked",com.example.file_sync_client.file_service.error.ServiceApiException.FailureKind.AUTHENTICATION));
+        AuthenticationService service=service(client,new MutableClock(NOW));service.startSession();
+        assertThatThrownBy(service::refresh).isInstanceOf(IllegalStateException.class);
+        assertThat(service.isRevoked()).isTrue();
+        assertThatThrownBy(service::authorizationHeader).isInstanceOf(IllegalStateException.class);
+        verify(client,times(1)).refresh(new RefreshTokenRequest("refresh-1"));
+    }
+
     @Test
     void refreshesAtSkewBoundaryAndRotatesCompleteTokenPair() {
         FileServiceClient client = authenticatedClient(120);

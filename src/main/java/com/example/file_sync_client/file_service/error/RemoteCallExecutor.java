@@ -53,6 +53,7 @@ public final class RemoteCallExecutor {
             try {
                 return call.invoke(authorization.authorizationHeader());
             } catch (ServiceApiException failure) {
+                if("ACCOUNT_LOCKED".equalsIgnoreCase(failure.providerCode())){authenticationService.invalidateRevoked();throw failure;}
                 if (canReplayAuthentication(
                         failure, safety, authenticationReplayed, attempts)) {
                     authorization = authenticationService
@@ -66,6 +67,7 @@ public final class RemoteCallExecutor {
                     authorization = authenticationService.authorizationContext();
                     continue;
                 }
+                if(authenticationReplayed&&failure.httpStatus()==401)authenticationService.invalidateRevoked();
                 throw failure;
             } catch (Exception failure) {
                 if (!isTransportFailure(failure)) {

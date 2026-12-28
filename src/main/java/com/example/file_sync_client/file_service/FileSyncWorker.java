@@ -136,7 +136,7 @@ public class FileSyncWorker implements Runnable {
 
     @Override
     public void run() {
-        while (!Thread.currentThread().isInterrupted()) {
+        while (!Thread.currentThread().isInterrupted()&&!authenticationService.isRevoked()) {
             try {
                 process(messageQueue.take());
             } catch (InterruptedException exception) {
@@ -145,6 +145,7 @@ public class FileSyncWorker implements Runnable {
                 break;
             }
         }
+        if(authenticationService.isRevoked()){stopAccepting();LOGGER.warn("Session revoked; file synchronization stopped");}
     }
 
     void process(FileChangeMessage message) {
@@ -163,6 +164,7 @@ public class FileSyncWorker implements Runnable {
     }
 
     public void uploadFile(Path path) throws IOException {
+        if(authenticationService.isRevoked())throw new IOException("Session revoked; synchronization stopped");
         RootConfinedSnapshotService.ImmutableUploadSnapshot snapshot =
                 snapshotService.capture(path);
         if (snapshot.size() == 0) {

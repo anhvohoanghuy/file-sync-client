@@ -34,6 +34,10 @@ public class AuthenticationService {
     private final Object sessionMonitor = new Object();
 
     private Session session;
+    private volatile boolean revoked;
+    public boolean isRevoked(){return revoked;}
+    public void invalidateRevoked(){synchronized(sessionMonitor){revoked=true;session=null;}}
+    private void invalidateIfTerminal(Throwable failure){for(Throwable c=failure;c!=null;c=c.getCause()){if(c instanceof com.example.file_sync_client.file_service.error.ServiceApiException api&&(api.httpStatus()==401||api.httpStatus()==403)){invalidateRevoked();return;}}}
     private GoogleSessionSeed googleSeed;
     @Autowired(required=false) void setGoogleSeed(GoogleSessionSeed seed){this.googleSeed=seed;}
     private long generationCounter;
@@ -73,6 +77,7 @@ public class AuthenticationService {
         synchronized (sessionMonitor) {
             session = authenticated.session()
                     .withGeneration(++generationCounter);
+            revoked=false;
         }
         return authenticated.currentUser();
     }
@@ -86,13 +91,14 @@ public class AuthenticationService {
             String username = requireCredential(properties.username(), "username");
             String password = requireCredential(properties.password(), "password");
             try { response = fileServiceClient.login(new LoginRequest(username, password)); }
-            catch (RuntimeException failure) { throw new IllegalStateException("Authentication login failed"); }
+            catch (RuntimeException failure) { invalidateIfTerminal(failure);throw new IllegalStateException("Authentication login failed"); }
         }
         Session candidate = sessionFrom(response);
         UserProfileResponse currentUser;
         try {
             currentUser = fileServiceClient.currentUser(candidate.authorizationHeader());
         } catch (RuntimeException failure) {
+            invalidateIfTerminal(failure);
             throw new IllegalStateException(
                     "Authenticated identity validation failed");
         }
@@ -186,6 +192,7 @@ public class AuthenticationService {
             response = fileServiceClient.refresh(
                     new RefreshTokenRequest(active.refreshToken()));
         } catch (RuntimeException failure) {
+            invalidateIfTerminal(failure);
             throw new IllegalStateException("Authentication token refresh failed");
         }
         Session replacement = sessionFrom(response)
