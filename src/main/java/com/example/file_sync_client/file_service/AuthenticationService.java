@@ -34,6 +34,8 @@ public class AuthenticationService {
     private final Object sessionMonitor = new Object();
 
     private Session session;
+    private GoogleSessionSeed googleSeed;
+    @Autowired(required=false) void setGoogleSeed(GoogleSessionSeed seed){this.googleSeed=seed;}
     private long generationCounter;
 
     @Autowired
@@ -77,16 +79,15 @@ public class AuthenticationService {
 
     private AuthenticatedCandidate authenticateCandidate() {
         validateServiceOrigin();
-        String username = requireCredential(properties.username(), "username");
-        String password = requireCredential(properties.password(), "password");
-
         AuthResponse response;
-        try {
-            response = fileServiceClient.login(new LoginRequest(username, password));
-        } catch (RuntimeException failure) {
-            throw new IllegalStateException("Authentication login failed");
+        if(googleSeed!=null) {
+            response=googleSeed.take();
+        } else {
+            String username = requireCredential(properties.username(), "username");
+            String password = requireCredential(properties.password(), "password");
+            try { response = fileServiceClient.login(new LoginRequest(username, password)); }
+            catch (RuntimeException failure) { throw new IllegalStateException("Authentication login failed"); }
         }
-
         Session candidate = sessionFrom(response);
         UserProfileResponse currentUser;
         try {
@@ -261,8 +262,8 @@ public class AuthenticationService {
                 tokenType,
                 accessToken,
                 refreshToken,
-                clock.instant().plusSeconds(response.accessExpiresIn()),
-                clock.instant().plusSeconds(response.refreshExpiresIn()),
+                clock.instant().plusMillis(response.accessExpiresIn()),
+                clock.instant().plusMillis(response.refreshExpiresIn()),
                 0
         );
     }

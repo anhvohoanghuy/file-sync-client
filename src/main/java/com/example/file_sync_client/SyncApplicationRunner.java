@@ -40,6 +40,11 @@ public class SyncApplicationRunner implements ApplicationRunner {
     private final FileSyncWorker worker;
     private final ExecutorService executor;
     private final Duration shutdownTimeout;
+    private volatile boolean workerRunning;
+    private volatile boolean watcherRunning;
+
+    public boolean isWorkerRunning() { return workerRunning; }
+    public boolean isWatcherRunning() { return watcherRunning; }
 
     @Autowired
     public SyncApplicationRunner(
@@ -92,8 +97,16 @@ public class SyncApplicationRunner implements ApplicationRunner {
             watcher.registerRecursively(root);
         }
 
-        executor.execute(worker);
-        executor.execute(watcher);
+        executor.execute(() -> {
+            workerRunning = true;
+            try { worker.run(); }
+            finally { workerRunning = false; }
+        });
+        executor.execute(() -> {
+            watcherRunning = true;
+            try { watcher.run(); }
+            finally { watcherRunning = false; }
+        });
         initialMessages.forEach(worker::enqueue);
         LOGGER.info("File sync started with {} configured root(s) and {} initial event(s)",
                 syncRootsProperties.getRoots().size(), initialMessages.size());
@@ -117,3 +130,4 @@ public class SyncApplicationRunner implements ApplicationRunner {
         }
     }
 }
+

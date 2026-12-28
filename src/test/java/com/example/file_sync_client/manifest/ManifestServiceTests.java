@@ -34,6 +34,7 @@ class ManifestServiceTests {
     private Path tempDirectory;
 
     private SyncEntryRepository entryRepository;
+    private SyncRootRepository rootRepository;
     private ManifestService manifestService;
     private SyncEntry entry;
 
@@ -41,7 +42,7 @@ class ManifestServiceTests {
     void setUp() {
         SyncRootsProperties properties = new SyncRootsProperties();
         properties.setRoots(List.of(tempDirectory));
-        SyncRootRepository rootRepository = mock(SyncRootRepository.class);
+        rootRepository = mock(SyncRootRepository.class);
         entryRepository = mock(SyncEntryRepository.class);
         SyncRoot root = new SyncRoot(tempDirectory.toString(), Instant.EPOCH);
         root.setId(7L);
@@ -59,6 +60,16 @@ class ManifestServiceTests {
                 7L, "documents/file.txt")).thenReturn(Optional.of(entry));
         manifestService = new ManifestService(
                 properties, rootRepository, entryRepository);
+    }
+
+    @Test
+    void ignoresPreviouslyConfiguredNestedRootAfterRemoval() {
+        SyncRoot stale = new SyncRoot(tempDirectory.resolve("documents").toString(), Instant.EPOCH);
+        stale.setId(8L);
+        when(rootRepository.findAll()).thenReturn(List.of(entry.getRoot(), stale));
+        manifestService.markUnsupported(tempDirectory.resolve("documents/file.txt"), "unsupported");
+        assertThat(entry.getSyncStatus()).isEqualTo(SyncStatus.UNSUPPORTED);
+        verify(entryRepository).save(entry);
     }
 
     @Test
@@ -184,3 +195,4 @@ class ManifestServiceTests {
         assertThat(entry.getSyncStatus()).isEqualTo(SyncStatus.SYNCED);
     }
 }
+

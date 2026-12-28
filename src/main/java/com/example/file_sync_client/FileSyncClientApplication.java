@@ -12,7 +12,13 @@ import org.springframework.cloud.openfeign.EnableFeignClients;
 public class FileSyncClientApplication {
 
     public static void main(String[] args) {
+        if (java.util.Arrays.asList(args).contains("--gui")) {
+            com.example.file_sync_client.desktop.ReactDesktop.launch(java.util.Arrays.asList(args).contains("--no-browser"));
+            return;
+        }
+        if (java.util.Arrays.asList(args).contains("--swing")) { com.example.file_sync_client.desktop.SyncDesktop.launch(); return; }
         SpringApplication.run(FileSyncClientApplication.class, args);
     }
 
 }
+

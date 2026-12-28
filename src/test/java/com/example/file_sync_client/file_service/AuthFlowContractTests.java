@@ -154,14 +154,14 @@ class AuthFlowContractTests {
         String response = switch (path) {
             case "/auth/login" -> """
                     {"accessToken":"%s","refreshToken":"%s",\
-                    "tokenType":"Bearer","accessExpiresIn":300,\
-                    "refreshExpiresIn":3600}
+                    "tokenType":"Bearer","accessExpiresIn":300000,\
+                    "refreshExpiresIn":3600000}
                     """.formatted(ACCESS_TOKEN, REFRESH_TOKEN);
             case "/auth/refresh" -> """
                     {"accessToken":"replacement-access",\
                     "refreshToken":"replacement-refresh",\
-                    "tokenType":"Bearer","accessExpiresIn":300,\
-                    "refreshExpiresIn":3600}
+                    "tokenType":"Bearer","accessExpiresIn":300000,\
+                    "refreshExpiresIn":3600000}
                     """;
             case "/users/me" -> """
                     {"id":"00000000-0000-0000-0000-000000000001",\

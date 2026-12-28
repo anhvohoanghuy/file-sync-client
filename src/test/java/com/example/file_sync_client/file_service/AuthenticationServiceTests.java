@@ -282,8 +282,8 @@ class AuthenticationServiceTests {
                 accessToken,
                 refreshToken,
                 "Bearer",
-                accessExpiresIn,
-                3600
+                Duration.ofSeconds(accessExpiresIn).toMillis(),
+                3600000
         );
     }
 
@@ -295,7 +295,7 @@ class AuthenticationServiceTests {
     ) {
         return new AuthResponse(
                 accessToken, refreshToken, "Bearer",
-                accessExpiresIn, refreshExpiresIn);
+                Duration.ofSeconds(accessExpiresIn).toMillis(), Duration.ofSeconds(refreshExpiresIn).toMillis());
     }
 
     private UserProfileResponse profile() {

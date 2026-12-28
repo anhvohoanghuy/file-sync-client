@@ -280,7 +280,10 @@ public class ManifestService {
 
     private Optional<SyncRoot> findRootFor(Path path) {
         Path normalizedPath = path.toAbsolutePath().normalize();
+        Set<Path> configured = new HashSet<>();
+        properties.getRoots().forEach(root -> configured.add(root.toAbsolutePath().normalize()));
         return rootRepository.findAll().stream()
+                .filter(root -> configured.contains(Path.of(root.getAbsolutePath())))
                 .filter(root -> normalizedPath.startsWith(
                         Path.of(root.getAbsolutePath())))
                 .max((left, right) -> Integer.compare(
@@ -339,3 +342,4 @@ public class ManifestService {
     ) {
     }
 }
+
