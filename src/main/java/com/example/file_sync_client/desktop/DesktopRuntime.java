@@ -30,7 +30,7 @@ final class DesktopRuntime implements AutoCloseable {
     private boolean closing;
     record StartRequest(String server, String username, String password, String deviceId, boolean localDev, List<String> folders, Boolean google) { StartRequest { google=Boolean.TRUE.equals(google); } StartRequest(String server,String username,String password,String deviceId,boolean localDev,List<String> folders){this(server,username,password,deviceId,localDev,folders,false);} @Override public String toString(){return "StartRequest[credentials=redacted]";} }
     record FileState(String updatedAt,String root,String relativePath,String status) {}
-    record Status(String state,String error,List<String> folders,Map<String,Long> counts,List<FileState> recent,int queue,boolean worker,boolean watcher) {}
+    record Status(String state,String error,List<String> folders,Map<String,Long> counts,List<FileState> recent,int queue,boolean worker,boolean watcher,com.example.file_sync_client.file_service.UploadProgress.Snapshot activeUpload) {}
     synchronized void start(StartRequest config) {
         if(closing || !state.equals("STOPPED") && !state.equals("FAILED")) throw new IllegalStateException("Phiên đồng bộ đang hoạt động.");
         URI origin=SyncDesktop.validatedOrigin(config.server(),config.localDev());
@@ -82,7 +82,7 @@ final class DesktopRuntime implements AutoCloseable {
         });
     }
     synchronized Status status(){
-        if(!state.equals("RUNNING")||context==null)return new Status(state,error,roots,Map.of(),List.of(),0,false,false);
+        if(!state.equals("RUNNING")||context==null)return new Status(state,error,roots,Map.of(),List.of(),0,false,false,null);
         try{
             SyncEntryRepository repo=context.getBean(SyncEntryRepository.class);
             Map<String,Long> counts=new TreeMap<>();for(SyncStatus s:SyncStatus.values())counts.put(s.name(),0L);
@@ -90,8 +90,8 @@ final class DesktopRuntime implements AutoCloseable {
             List<FileState> files=new ArrayList<>();
             for(SyncEntry e:repo.recentFiles(roots,PageRequest.of(0,100)))files.add(new FileState(e.getUpdatedAt().toString(),e.getRoot().getAbsolutePath(),e.getRelativePath(),e.getSyncStatus().name()));
             SyncApplicationRunner runner=context.getBean(SyncApplicationRunner.class);
-            return new Status(state,error,roots,counts,files,context.getBean("fileChangeQueue",BlockingQueue.class).size(),runner.isWorkerRunning(),runner.isWatcherRunning());
-        }catch(RuntimeException ex){return new Status(state,"Không đọc được manifest.",roots,Map.of(),List.of(),0,false,false);}
+            return new Status(state,error,roots,counts,files,context.getBean("fileChangeQueue",BlockingQueue.class).size(),runner.isWorkerRunning(),runner.isWatcherRunning(),context.getBean(com.example.file_sync_client.file_service.FileSyncWorker.class).uploadProgress());
+        }catch(RuntimeException ex){return new Status(state,"Không đọc được manifest.",roots,Map.of(),List.of(),0,false,false,null);}
     }
     @Override public void close(){
         synchronized(this){if(closing)return;closing=true;}

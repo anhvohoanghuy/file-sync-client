@@ -55,6 +55,8 @@ public class FileSyncWorker implements Runnable {
     private final RootConfinedSnapshotService snapshotService;
     private final ExecutorService uploadExecutor;
     private final AtomicBoolean accepting = new AtomicBoolean(true);
+    private volatile UploadProgress currentProgress;
+    public UploadProgress.Snapshot uploadProgress(){var current=currentProgress;return current==null?null:current.snapshot();}
 
     @Autowired
     public FileSyncWorker(
@@ -198,9 +200,12 @@ public class FileSyncWorker implements Runnable {
             throw projectionFailure;
         }
 
+        UploadProgress progress=new UploadProgress(path.getFileName().toString(),parts);
+        currentProgress=progress;
+        try {
         List<Integer> uploadedPartNumbers;
         try {
-            uploadedPartNumbers = uploadParts(fileUploadId, parts);
+            uploadedPartNumbers = uploadParts(fileUploadId, parts,progress);
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             abortQuietly(fileUploadId);
@@ -216,6 +221,7 @@ public class FileSyncWorker implements Runnable {
         }
 
         try {
+            progress.verifying();
             requireManifestService().markUploadCompleting(path);
         } catch (RuntimeException projectionFailure) {
             abortQuietly(fileUploadId);
@@ -259,6 +265,7 @@ public class FileSyncWorker implements Runnable {
                     "Cannot persist completed upload: " + path,
                     projectionFailure);
         }
+        } finally { if(currentProgress==progress)currentProgress=null; }
     }
 
     private UploadInitiationResponse initiateFileUpload(
@@ -300,7 +307,8 @@ public class FileSyncWorker implements Runnable {
 
     private List<Integer> uploadParts(
             UUID fileUploadId,
-            List<byte[]> parts
+            List<byte[]> parts,
+            UploadProgress progress
     ) throws InterruptedException, ExecutionException {
         PartSettlement settlement = new PartSettlement(parts.size());
         List<PartSubmission> uploads = new ArrayList<>(parts.size());
@@ -317,9 +325,12 @@ public class FileSyncWorker implements Runnable {
                         throw new InterruptedException(
                                 "Upload part was cancelled before start");
                     }
+                    progress.mark(partNumber,"active");
                     try {
-                        return uploadPart(
-                                fileUploadId, partNumber, data, settlement);
+                        int result=uploadPart(fileUploadId, partNumber, data, settlement);
+                        progress.mark(partNumber,"done");return result;
+                    } catch(RuntimeException failure) {
+                        progress.mark(partNumber,"failed");throw failure;
                     } finally {
                         submission.settleStarted();
                     }

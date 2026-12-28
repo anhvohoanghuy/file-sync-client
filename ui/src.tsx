@@ -3,7 +3,8 @@ import {createRoot} from "react-dom/client";
 import "./relay-theme.css";
 import "./desktop.css";
 type FileState={updatedAt:string;root:string;relativePath:string;status:string};
-type Status={state:string;error:string;folders:string[];counts:Record<string,number>;recent:FileState[];queue:number;worker:boolean;watcher:boolean};
+type ActiveUpload={file:string;totalBytes:number;confirmedBytes:number;completedParts:number;activeParts:number;totalParts:number;phase:string;parts:string[]};
+type Status={state:string;error:string;folders:string[];counts:Record<string,number>;recent:FileState[];queue:number;worker:boolean;watcher:boolean;activeUpload?:ActiveUpload|null};
 const empty:Status={state:"STOPPED",error:"",folders:[],counts:{},recent:[],queue:0,worker:false,watcher:false};
 const labels:Record<string,string>={STOPPED:"Đã dừng",STARTING:"Đang khởi động",STOPPING:"Đang dừng",RUNNING:"Đang đồng bộ",FAILED:"Thất bại",SYNCED:"Hoàn tất",PENDING:"Đang chờ",UNKNOWN:"Chưa xác định",UNSUPPORTED:"Không hỗ trợ",PENDING_DELETE:"Chờ xử lý xóa"};
 const hash=location.hash.slice(1);if(hash){sessionStorage.setItem("relay.desktop",hash);history.replaceState(null,"",location.pathname)}
@@ -11,6 +12,15 @@ const token=sessionStorage.getItem("relay.desktop")||"";
 async function api<T>(route:string,body?:unknown):Promise<T>{
  const response=await fetch("/api/"+route,{method:body===undefined?"GET":"POST",headers:{"X-Relay-Desktop":token,...(body===undefined?{}:{"Content-Type":"application/json"})},...(body===undefined?{}:{body:JSON.stringify(body)})});
  const value=await response.json();if(!response.ok)throw new Error(value.message||"Không thể xử lý yêu cầu.");return value;
+}
+function CurrentUpload({upload}:{upload:ActiveUpload}){
+ const groups=Math.min(upload.totalParts,40);
+ const display=Array.from({length:groups},(_,i)=>{const from=Math.floor(i*upload.totalParts/groups),to=Math.floor((i+1)*upload.totalParts/groups);let parts=upload.parts.slice(from,to);return {from:from+1,to,count:to-from,done:parts.filter(x=>x==="done").length,active:parts.filter(x=>x==="active").length,failed:parts.includes("failed")}});
+ const percent=upload.totalBytes?Math.floor(upload.confirmedBytes/upload.totalBytes*100):0;
+ const mb=(n:number)=>(n/1048576).toLocaleString("vi-VN",{maximumFractionDigits:1})+" MiB";
+ return <section className="upload-card desktop-card current-upload"><div className="section-heading"><div><p className="eyebrow">ĐANG TẢI FILE</p><h2 title={upload.file}>{upload.file}</h2></div><span className="chunk-pill">{upload.phase==="VERIFYING"?"Đang ghép / xác minh":upload.activeParts+" luồng"}</span></div>
+ <div className="desktop-part-track" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>{display.map(x=><span key={x.from} className={x.failed?"part failed":x.active?"part active":"part"} style={{flexGrow:x.count}} title={"Part "+x.from+"–"+x.to+": "+x.done+" hoàn tất, "+x.active+" đang tải"}><i style={{width:x.done/x.count*100+"%"}}/></span>)}</div>
+ <div className="desktop-part-meta"><span>{upload.completedParts}/{upload.totalParts} part xác nhận · {mb(upload.confirmedBytes)}/{mb(upload.totalBytes)}</span><strong>{percent}% dữ liệu</strong></div></section>
 }
 function App(){
  const [view,setView]=useState("overview"),[status,setStatus]=useState(empty),[connected,setConnected]=useState(false),[error,setError]=useState(""),[busy,setBusy]=useState(false),[exited,setExited]=useState(false);
@@ -47,11 +57,12 @@ function App(){
  return <main className="app-shell"><aside className="sidebar"><div className="brand-mark"><span>R</span> Relay</div><div className="desktop-tag">DESKTOP AGENT</div><nav>{nav.map(([key,icon,title])=><button key={key} className={"nav-item "+(view===key?"active":"")} aria-current={view===key?"page":undefined} onClick={()=>setView(key)}><span className="nav-icon">{icon}</span>{title}</button>)}</nav><div className="sidebar-footer"><div className="connection"><i style={undefined}/>{connected?"Agent cục bộ sẵn sàng":"Mất kết nối agent"}</div><button className="logout-button" onClick={exit} disabled={busy}>Thoát ứng dụng <span>→</span></button></div></aside>
  <section className="workspace"><header className="topbar"><div><p className="eyebrow">RELAY · ĐỒNG BỘ TỰ ĐỘNG</p><h1>{nav.find(x=>x[0]===view)?.[2]}</h1></div><div className="topbar-actions">{chip(status.state)}{running?<button className="primary-button" disabled={busy} onClick={stop}>Dừng đồng bộ</button>:<button className="primary-button desktop-primary" disabled={locked||!connected} onClick={start}>{transitional?labels[status.state]:"Bắt đầu đồng bộ"}</button>}</div></header>
  {(error||status.error)&&<p className="error-message" role="alert">{error||status.error}</p>}
+ {(view==="overview"||view==="activity")&&status.activeUpload&&<CurrentUpload upload={status.activeUpload}/>}
  {view==="overview"&&<><div className="stats-row"><div className="stat"><span>Đã đồng bộ</span><strong>{count("SYNCED")}/{total}</strong></div><div className="stat"><span>Đang chờ / lỗi</span><strong>{count("PENDING")} / {count("FAILED")}</strong></div><div className="stat"><span>Hàng đợi sự kiện</span><strong>{status.queue}</strong></div></div>
  <section className="upload-card desktop-card"><div className="desktop-statusbar"><div><p className="eyebrow">TIẾN ĐỘ MANIFEST</p><h2>Đồng bộ file</h2></div><strong>{pct}%</strong></div><div className="desktop-progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><div style={{width:pct+"%"}}/></div>
  <div className="desktop-notice">{running?(status.worker&&status.watcher?"Worker và watcher đang hoạt động (không phải xác nhận máy chủ online).":"Worker hoặc watcher chưa sẵn sàng."):"Chưa có phiên đồng bộ. Cấu hình kết nối và chọn thư mục để bắt đầu."}</div>
  <div className="desktop-counts"><div><strong>{count("UNKNOWN")}</strong>Chưa xác định</div><div><strong>{count("UNSUPPORTED")}</strong>Không hỗ trợ</div><div><strong>{count("PENDING_DELETE")}</strong>Chờ xử lý xóa</div></div></section><div className="desktop-grid">{config}{folderPanel}{activity}</div></>}
  {view==="folders"&&folderPanel}{view==="settings"&&config}{view==="activity"&&activity}
- <p className="desktop-footer">Relay Desktop · Tiến độ theo số file, không phải số byte. Chỉ tải lên; chưa có đồng bộ hai chiều.</p></section></main>
+ <p className="desktop-footer">Relay Desktop · Tiến độ tổng theo số file; tiến độ multipart theo byte đã xác nhận. Chỉ tải lên; chưa có đồng bộ hai chiều.</p></section></main>
 }
 createRoot(document.getElementById("root")!).render(<App/>);
