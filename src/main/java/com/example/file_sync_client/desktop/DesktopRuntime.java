@@ -49,7 +49,7 @@ final class DesktopRuntime implements AutoCloseable {
                     paths.add(real);
                 }
                 List<String> normalized=paths.stream().map(Path::toString).toList();
-                GoogleDesktopLogin.Login google=config.google()?googleLogin.login(origin,this::isClosing):null;
+                GoogleDesktopLogin.Login google=config.google()?googleLogin.login(origin,device,this::isClosing):null;
                 String profileKey=google==null?SyncDesktop.profileKey(origin,username,device):"google-"+SyncDesktop.profileKey(origin,google.userId().toString(),device);
                 Path profile=Files.createDirectories(home.resolve(profileKey));
                 Map<String,Object> properties=new HashMap<>();
